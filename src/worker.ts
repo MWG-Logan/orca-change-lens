@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { changeItems, countsOf, type Comparison } from './changes'
-import { withWindowsDotnetEnvironment } from './definitions'
+import { displayOf, withWindowsDotnetEnvironment } from './definitions'
 import type { Candidate, Counts, LensState, LocalWorkspace, RunSummary } from './protocol'
 import { checkRef, REF_FORMAT, refChoices, shortRef } from './refs'
 
@@ -209,14 +209,18 @@ async function workspaces(orca: OrcaWorkerApi): Promise<Pick<LensState, 'focused
     (row) => (row.hostId === null || row.hostId === 'local') && existsSync(join(row.path, '.git'))
   )
   const list: LocalWorkspace[] = await Promise.all(
-    local.map(async (row) => ({
-      id: row.id,
-      name: row.name,
-      project: row.project ?? null,
-      branch: row.branch,
-      path: row.path,
-      projections: await projectionsIn(row.path).catch(() => [])
-    }))
+    local.map(async (row) => {
+      const found = await projectionsIn(row.path).catch(() => [])
+      return {
+        id: row.id,
+        name: row.name,
+        project: row.project ?? null,
+        branch: row.branch,
+        path: row.path,
+        projections: found.map((projection) => projection.id),
+        displays: Object.fromEntries(found.map((projection) => [projection.id, displayOf(projection.renderer)]))
+      }
+    })
   )
   list.sort((a, b) => (a.project ?? a.name).localeCompare(b.project ?? b.name) || a.name.localeCompare(b.name))
   return {
@@ -277,18 +281,21 @@ export async function adopt(path: string, ids: string[]): Promise<{ adopted: str
 }
 
 /** Ids under .github/projections: `<id>.json` (CLI before 0.5) or `<id>/projection.json`. */
-async function projectionsIn(path: string | null): Promise<string[]> {
+async function projectionsIn(path: string | null): Promise<{ id: string; renderer: unknown }[]> {
   if (!path) return []
   const dir = join(path, '.github', 'projections')
   if (!existsSync(dir)) return []
-  const ids: string[] = []
+  const found: { id: string; file: string }[] = []
   for (const entry of await readdir(dir, { withFileTypes: true })) {
     if (entry.isFile() && entry.name.endsWith('.json') && entry.name !== 'environment.json')
-      ids.push(entry.name.slice(0, -5))
+      found.push({ id: entry.name.slice(0, -5), file: join(dir, entry.name) })
     else if (entry.isDirectory() && existsSync(join(dir, entry.name, 'projection.json')))
-      ids.push(entry.name)
+      found.push({ id: entry.name, file: join(dir, entry.name, 'projection.json') })
   }
-  return ids.sort()
+  found.sort((a, b) => a.id.localeCompare(b.id))
+  return Promise.all(
+    found.map(async ({ id, file }) => ({ id, renderer: (await readJson<{ renderer?: unknown }>(file))?.renderer }))
+  )
 }
 
 let cliChecked: { at: number; value: LensState['cli'] } | null = null

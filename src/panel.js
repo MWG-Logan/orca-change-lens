@@ -407,7 +407,17 @@ function drawWorkspaces() {
   const ids = chosen?.projections ?? []
   const keep = projectionWanted ?? el.projection.value
   projectionWanted = null
-  el.projection.replaceChildren(...(ids.length ? ids.map((id) => option(id, id)) : [option('', chosen ? 'No projections yet' : 'No workspace on this machine')]))
+  // Grouped by how they draw, which is fixed by the projection and not something the viewer offers.
+  const kinds = [['graph', 'Graphs'], ['table', 'Tables'], ['map', 'Maps'], [null, 'Other']]
+  const groups = kinds.flatMap(([kind, label]) => {
+    const mine = ids.filter((id) => (chosen.displays?.[id] ?? null) === kind)
+    if (!mine.length) return []
+    const made = node('optgroup')
+    made.label = label
+    made.append(...mine.map((id) => option(id, kind ? `${id} · ${kind}` : id)))
+    return [made]
+  })
+  el.projection.replaceChildren(...(ids.length ? groups : [option('', chosen ? 'No projections yet' : 'No workspace on this machine')]))
   el.projection.disabled = !ids.length
   if (ids.includes(keep)) el.projection.value = keep
   else if (ids.length) {

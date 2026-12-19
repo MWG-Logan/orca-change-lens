@@ -22,3 +22,13 @@ export function withWindowsDotnetEnvironment(definition: Definition): Definition
   if (!missing.length) return null
   return { ...definition, execution: { ...definition.execution, environment: [...names, ...missing] } }
 }
+
+/** How a renderer draws, so the panel can say what a projection will look like before it is
+ *  picked. Null when the definition names none; a renderer not known here is a graph, as all
+ *  but these are. */
+export function displayOf(renderer: unknown): 'graph' | 'table' | 'map' | null {
+  if (typeof renderer !== 'string' || !renderer) return null
+  if (renderer === 'api') return 'table'
+  if (renderer === 'file-packing') return 'map'
+  return 'graph'
+}

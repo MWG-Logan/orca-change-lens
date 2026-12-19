@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { WINDOWS_DOTNET_ENVIRONMENT, withWindowsDotnetEnvironment } from './definitions'
+import { displayOf, WINDOWS_DOTNET_ENVIRONMENT, withWindowsDotnetEnvironment } from './definitions'
 
 const dotnet = {
   id: 'nuget-dependencies',
@@ -33,4 +33,12 @@ test('leaves definitions that are not .NET ones alone', () => {
   assert.equal(withWindowsDotnetEnvironment({ id: 'github-actions-jobs-ci' }), null)
   assert.equal(withWindowsDotnetEnvironment({ execution: { environment: ['HOME'] } }), null)
   assert.equal(withWindowsDotnetEnvironment({ execution: {} }), null)
+})
+
+test('a renderer is a table, a map or a graph', () => {
+  assert.equal(displayOf('api'), 'table')
+  assert.equal(displayOf('file-packing'), 'map')
+  assert.equal(displayOf('dependencies'), 'graph')
+  assert.equal(displayOf('github-actions'), 'graph')
+  assert.equal(displayOf(undefined), null)
 })

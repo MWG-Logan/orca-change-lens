@@ -45,6 +45,8 @@ export type LocalWorkspace = {
   path: string
   /** Projection ids its checkout defines; empty means it is not set up. */
   projections: string[]
+  /** How each of them draws, by id; null when its definition does not say. */
+  displays: Record<string, 'graph' | 'table' | 'map' | null>
 }
 
 /** A branch or tag a render can be compared against. */
