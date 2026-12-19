@@ -87,7 +87,14 @@ function run(file: string, args: string[], cwd?: string, timeout = 30_000): Prom
       args,
       { cwd, timeout, env: tools.env, windowsHide: true, maxBuffer: 32 * 1024 * 1024 },
       (error, stdout, stderr) => {
-        if (error) reject(new Error((stderr || error.message).trim().split('\n').filter((line) => !/flat projection layout/.test(line)).slice(0, 12).join(' | ')))
+        if (error) {
+          // A failing extractor repeats itself: one line per type it could not load, say.
+          const lines = (stderr || error.message)
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line && !/flat projection layout/.test(line))
+          reject(new Error([...new Set(lines)].slice(0, 8).join(' | ')))
+        }
         else resolve(stdout.trim())
       }
     )
