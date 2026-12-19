@@ -28,8 +28,21 @@ const el = {
   dot: $('dot'),
   cli: $('cli'),
   render: $('render'),
+  workspace: $('workspace'),
+  renderRow: $('render-row'),
   projection: $('projection'),
   renderGo: $('render-go'),
+  setupMore: $('setup-more'),
+  setupRow: $('setup-row'),
+  setupHint: $('setup-hint'),
+  setupGo: $('setup-go'),
+  setup: $('view-setup'),
+  setupTitle: $('setup-title'),
+  setupList: $('setup-list'),
+  setupCancel: $('setup-cancel'),
+  setupAdopt: $('setup-adopt'),
+  setupAll: $('setup-all'),
+  setupAllText: $('setup-all-text'),
   busy: $('busy')
 }
 const TABS = ['page', 'list']
@@ -261,10 +274,132 @@ function select(run) {
 /** What stands between this person and a first render. */
 function firstStep() {
   if (!state?.cli.ok) return `${state?.cli.error ?? 'The projections CLI is not available.'} Install it from github.com/githubnext/projections.`
-  if (!state.workspace?.path) return 'Live renders need a workspace on this machine. Focus a local one.'
-  if (!state.projections.length)
-    return 'This workspace defines no projections yet. Run "projections explore" in it, adopt the ones worth keeping, and come back.'
-  return 'Pick a projection below and choose Render branch.'
+  if (!state.workspaces.length) return 'Live renders need a git workspace on this machine, and Orca lists none.'
+  const chosen = target()
+  if (!chosen) return 'The focused workspace is not on this machine. Pick a local one at the bottom.'
+  if (!chosen.projections.length) return `${labelOf(chosen)} has no projections yet. Choose Set up projections at the bottom.`
+  return 'Pick a projection at the bottom and choose Render branch.'
+}
+
+// ---- Workspace and setup -------------------------------------------------------------------
+
+// The workspace renders and setup act on: the one picked here, else the one focused in Orca.
+let picked = null
+const labelOf = (workspace) =>
+  `${workspace.project && workspace.project !== workspace.name ? `${workspace.project} / ` : ''}${workspace.name}`
+function target() {
+  const id = picked ?? state?.focused?.id
+  return state?.workspaces.find((workspace) => workspace.id === id) ?? null
+}
+
+function drawWorkspaces() {
+  if (picked && !state.workspaces.some((workspace) => workspace.id === picked)) picked = null
+  const follow = node('option', '', `Follow focus: ${state.focused ? state.focused.name : 'nothing focused'}${state.focused && !state.focused.local ? ' (not on this machine)' : ''}`)
+  follow.value = ''
+  const group = (label, list) => {
+    const made = node('optgroup')
+    made.label = `${label} (${list.length})`
+    for (const workspace of list) {
+      const count = workspace.projections.length
+      const option = node('option', '', `${labelOf(workspace)}${workspace.branch && workspace.branch !== workspace.name ? ` · ${workspace.branch}` : ''}${count ? ` · ${count} projection${count === 1 ? '' : 's'}` : ''}`)
+      option.value = workspace.id
+      made.append(option)
+    }
+    return made
+  }
+  const ready = state.workspaces.filter((workspace) => workspace.projections.length)
+  const bare = state.workspaces.filter((workspace) => !workspace.projections.length)
+  el.workspace.replaceChildren(follow, ...(ready.length ? [group('Ready to render', ready)] : []), ...(bare.length ? [group('Not set up', bare)] : []))
+  el.workspace.value = picked ?? ''
+
+  const chosen = target()
+  const keep = el.projection.value
+  el.projection.replaceChildren(
+    ...(chosen?.projections ?? []).map((id) => {
+      const option = node('option', '', id)
+      option.value = id
+      return option
+    })
+  )
+  if (chosen?.projections.includes(keep)) el.projection.value = keep
+  el.renderRow.hidden = !chosen?.projections.length
+  el.setupRow.hidden = !el.renderRow.hidden
+  el.setupGo.hidden = !chosen
+  el.setupHint.textContent = chosen ? 'No projections adopted in this workspace yet.' : 'Pick a workspace on this machine to render.'
+  if (!current) note(el.pageNote, 'No renders yet', firstStep())
+}
+
+let setupFor = null // the workspace the setup sheet is open on
+function closeSetup() {
+  setupFor = null
+  el.setup.hidden = true
+}
+
+function countPicked() {
+  const open = el.setupList.querySelectorAll('input:not(:disabled)').length
+  const count = el.setupList.querySelectorAll('input:checked:not(:disabled)').length
+  el.setupAdopt.disabled = !count
+  el.setupAdopt.textContent = count ? `Adopt ${count}` : 'Adopt'
+  el.setupAll.disabled = !open
+  el.setupAll.checked = open > 0 && count === open
+  el.setupAll.indeterminate = count > 0 && count < open
+  el.setupAllText.textContent = open ? `Select all ${open}` : 'Select all'
+}
+
+async function openSetup() {
+  const workspace = target()
+  if (!workspace) return
+  setupFor = workspace
+  el.setup.hidden = false
+  el.setupTitle.textContent = `Projections for ${labelOf(workspace)}`
+  el.setupList.replaceChildren(node('div', 'more', 'Looking at the repository…'))
+  countPicked()
+  let answer
+  try {
+    answer = await orca.plugin.request('lens.candidates', { path: workspace.path }, { timeoutMs: 120000 })
+  } catch (error) {
+    if (setupFor === workspace) el.setupList.replaceChildren(node('div', 'more', `Could not list projections: ${error?.message ?? error}`))
+    return
+  }
+  if (setupFor !== workspace) return
+  if (!answer.candidates.length)
+    return el.setupList.replaceChildren(node('div', 'more', 'The CLI found nothing it can project in this repository.'))
+  el.setupList.replaceChildren(
+    ...answer.candidates.map((candidate) => {
+      const row = node('label', `candidate${candidate.adopted ? ' done' : ''}`)
+      const box = node('input')
+      box.type = 'checkbox'
+      box.value = candidate.id
+      box.checked = box.disabled = candidate.adopted
+      const name = node('span', 'name', candidate.title)
+      if (candidate.adopted) name.append(node('span', 'tag added', 'adopted'))
+      if (candidate.requiresTrust) {
+        const tag = node('span', 'tag modified', 'builds the repo')
+        tag.title = "Rendering this one runs the repository's own build."
+        name.append(tag)
+      }
+      row.append(box, name, node('span', 'sub', [candidate.id, candidate.description].filter(Boolean).join(' · ')))
+      return row
+    })
+  )
+  countPicked()
+}
+
+async function adoptPicked() {
+  const workspace = setupFor
+  const ids = [...el.setupList.querySelectorAll('input:checked:not(:disabled)')].map((box) => box.value)
+  if (!workspace || !ids.length) return
+  el.setupAdopt.disabled = true
+  el.setupAdopt.textContent = 'Adopting…'
+  try {
+    const answer = await orca.plugin.request('lens.adopt', { path: workspace.path, ids }, { timeoutMs: 120000 })
+    const fixed = answer.patched.length
+    say(`Adopted ${answer.adopted.length} in ${labelOf(workspace)}.${fixed ? ` Added the Windows .NET variables to ${fixed}.` : ''}`)
+    closeSetup()
+  } catch (error) {
+    fail(error)
+    countPicked()
+  }
 }
 
 async function refresh(preferId) {
@@ -282,21 +417,12 @@ async function refresh(preferId) {
   if (next) el.run.value = next.id
   if (next?.id !== current?.id || !current || preferId) select(next)
 
-  const where = state.workspace
-    ? ` · ${state.workspace.name}${state.workspace.branch ? ` (${state.workspace.branch})` : ''}`
-    : ''
   el.cli.className = state.cli.ok ? 'cli' : 'cli bad'
-  el.cli.textContent = state.cli.ok ? `projections ${state.cli.version}${where}` : `Live renders are off: ${state.cli.error}`
+  el.cli.textContent = state.cli.ok ? `projections ${state.cli.version}` : `Live renders are off: ${state.cli.error}`
   el.dot.className = `dot ${state.busy ? 'working' : state.cli.ok ? 'ok' : 'bad'}`
-  el.render.hidden = !(state.cli.ok && state.projections.length)
+  el.render.hidden = !(state.cli.ok && state.workspaces.length)
   el.renderGo.disabled = Boolean(state.busy)
-  el.projection.replaceChildren(
-    ...state.projections.map((id) => {
-      const option = node('option', '', id)
-      option.value = id
-      return option
-    })
-  )
+  drawWorkspaces()
   if (state.busy) say(state.busy)
   else if (state.lastError) say(`Last render failed: ${state.lastError}`, true)
 }
@@ -316,10 +442,26 @@ el.pageOpen.addEventListener('click', async () => {
   say(answer.opened ? 'Opened in your browser.' : 'Could not open the page.', !answer.opened)
 })
 el.renderGo.addEventListener('click', async () => {
-  const answer = await orca.plugin.request('lens.render', { projection: el.projection.value })
+  const chosen = target()
+  if (!chosen) return
+  const answer = await orca.plugin.request('lens.render', { projection: el.projection.value, path: chosen.path })
   if (!answer.started) return say(answer.reason ?? 'Could not start.', true)
   el.renderGo.disabled = true
   el.dot.className = 'dot working'
+})
+el.workspace.addEventListener('change', () => {
+  picked = el.workspace.value || null
+  closeSetup()
+  drawWorkspaces()
+})
+el.setupGo.addEventListener('click', () => void openSetup())
+el.setupMore.addEventListener('click', () => void openSetup())
+el.setupCancel.addEventListener('click', closeSetup)
+el.setupAdopt.addEventListener('click', () => void adoptPicked())
+el.setupList.addEventListener('change', countPicked)
+el.setupAll.addEventListener('change', () => {
+  for (const box of el.setupList.querySelectorAll('input:not(:disabled)')) box.checked = el.setupAll.checked
+  countPicked()
 })
 
 orca.plugin.on('lens.progress', ({ message }) => {
@@ -341,6 +483,12 @@ orca.plugin.on('lens.show', ({ runId, tab: wanted }) => {
   el.run.value = run.id
   if (run.id !== current?.id) select(run)
   showTab(wanted)
+})
+orca.plugin.on('lens.setup', ({ workspaceId }) => {
+  if (!state?.workspaces.some((workspace) => workspace.id === workspaceId)) return
+  picked = workspaceId
+  drawWorkspaces()
+  void openSetup()
 })
 orca.on('workspace.changed', () => void refresh().catch(fail))
 

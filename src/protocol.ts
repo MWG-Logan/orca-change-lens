@@ -32,10 +32,31 @@ export type RunSummary = {
   embedSize: number
 }
 
-export type LensState = {
-  workspace: { id: string | null; name: string; branch: string; path: string | null } | null
-  /** Projection ids the focused workspace's checkout defines. */
+/** A workspace on this machine that is a git checkout, so the CLI can run in it. */
+export type LocalWorkspace = {
+  id: string
+  name: string
+  project: string | null
+  branch: string | null
+  path: string
+  /** Projection ids its checkout defines; empty means it is not set up. */
   projections: string[]
+}
+
+/** A projection the CLI proposes for a checkout. */
+export type Candidate = {
+  id: string
+  title: string
+  description: string
+  /** Rendering it runs the repository's own build. */
+  requiresTrust: boolean
+  adopted: boolean
+}
+
+export type LensState = {
+  /** The workspace focused in Orca; `local` is false when it is on another host or not a checkout. */
+  focused: { id: string | null; name: string; local: boolean } | null
+  workspaces: LocalWorkspace[]
   cli: { ok: boolean; version?: string; error?: string }
   runs: RunSummary[]
   busy: string | null
@@ -58,8 +79,16 @@ declare module 'orca' {
       input: { runId: string; offset: number; kind?: 'page' | 'embed' }
       output: { size: number; offset: number; chunk: string; done: boolean }
     }
-    /** Renders the focused workspace's branch against its base. Runs repository code. */
+    /** Renders a checkout's branch against its base: the focused workspace's unless `path`
+     *  names another. Runs repository code. */
     'lens.render': { input: { projection: string; path?: string }; output: { started: boolean; reason?: string } }
+    /** Opens the setup sheet for a local workspace in every open panel. */
+    'lens.setup': { input: { path: string }; output: { shown: boolean } }
+    /** The projections the CLI proposes for a local workspace. Runs no repository code. */
+    'lens.candidates': { input: { path: string }; output: { candidates: Candidate[] } }
+    /** Writes definitions for these candidates into the workspace's .github/projections.
+     *  `patched` are the ones given the Windows .NET variables. Runs no repository code. */
+    'lens.adopt': { input: { path: string; ids: string[] }; output: { adopted: string[]; patched: string[] } }
     /** Opens the run's self-contained interactive page in the default browser. */
     'lens.open': { input: { runId: string }; output: { opened: boolean } }
     /** Switches every open panel to a run and tab. */
@@ -70,6 +99,7 @@ declare module 'orca' {
   interface PluginPanelEvents {
     'lens.show': { runId: string; tab: LensTab }
     'lens.changed': { runId: string | null }
+    'lens.setup': { workspaceId: string }
     'lens.progress': { message: string | null }
   }
 }

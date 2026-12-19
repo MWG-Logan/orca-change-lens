@@ -49,15 +49,41 @@
         </div>
         <div id="list" class="list"></div>
       </section>
+
+      <section id="view-setup" class="setup" hidden>
+        <div class="setup-head">
+          <div id="setup-title" class="empty-title"></div>
+          <div class="setup-text">
+            Adopting writes one definition file per projection into
+            <code>.github/projections</code> in this checkout, for you to commit. Nothing is built
+            or run until you render.
+          </div>
+        </div>
+        <div id="setup-list" class="list"></div>
+        <div class="setup-foot">
+          <label class="all"><input id="setup-all" type="checkbox" disabled /> <span id="setup-all-text">Select all</span></label>
+          <button id="setup-cancel">Cancel</button>
+          <button id="setup-adopt" class="primary" disabled>Adopt</button>
+        </div>
+      </section>
     </main>
 
     <footer>
       <div id="render" class="render" hidden>
-        <label class="sr" for="projection">Projection</label>
-        <select id="projection"></select>
-        <button id="render-go" class="primary" title="Runs the repository's own build code">
-          Render branch
-        </button>
+        <label class="sr" for="workspace">Workspace</label>
+        <select id="workspace"></select>
+        <div id="render-row" class="row">
+          <label class="sr" for="projection">Projection</label>
+          <select id="projection"></select>
+          <button id="setup-more" class="ghost" title="Adopt more projections for this workspace">+ Add</button>
+          <button id="render-go" class="primary" title="Runs the repository's own build code">
+            Render branch
+          </button>
+        </div>
+        <div id="setup-row" class="row" hidden>
+          <span id="setup-hint" class="hint"></span>
+          <button id="setup-go" class="primary">Set up projections</button>
+        </div>
       </div>
       <div class="status">
         <span id="dot" class="dot"></span>

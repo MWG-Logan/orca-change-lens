@@ -7,7 +7,8 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { changeItems, countsOf, type Comparison } from './changes'
-import type { Counts, LensState, RunSummary } from './protocol'
+import { withWindowsDotnetEnvironment } from './definitions'
+import type { Candidate, Counts, LensState, LocalWorkspace, RunSummary } from './protocol'
 
 const RUNS = join(process.env.LOCALAPPDATA ?? join(homedir(), '.cache'), 'change-lens', 'runs')
 /** Characters of page HTML per `lens.page` answer; JSON escaping can nearly double them. */
@@ -183,20 +184,83 @@ function openFile(file: string): Promise<string> {
   return run(process.platform === 'darwin' ? 'open' : 'xdg-open', [file])
 }
 
-async function focused(orca: OrcaWorkerApi): Promise<LensState['workspace']> {
-  try {
-    const context = await orca.host.call('workspace.readContext')
-    if (!context) return null
-    let path: string | null = null
-    if (context.workspaceId) {
-      const { workspaces } = await orca.host.call('workspace.list')
-      const row = workspaces.find((workspace) => workspace.id === context.workspaceId)
-      if (row && (row.hostId === null || row.hostId === 'local')) path = row.path
-    }
-    return { id: context.workspaceId ?? null, name: context.displayName, branch: context.branch, path }
-  } catch {
-    return null
+/** The focused workspace, and every workspace the CLI can run in: on this machine and a git
+ *  checkout. */
+async function workspaces(orca: OrcaWorkerApi): Promise<Pick<LensState, 'focused' | 'workspaces'>> {
+  const context = await orca.host.call('workspace.readContext').catch(() => null)
+  const rows = await orca.host
+    .call('workspace.list')
+    .then((answer) => answer.workspaces)
+    .catch(() => [])
+  const local = rows.filter(
+    (row) => (row.hostId === null || row.hostId === 'local') && existsSync(join(row.path, '.git'))
+  )
+  const list: LocalWorkspace[] = await Promise.all(
+    local.map(async (row) => ({
+      id: row.id,
+      name: row.name,
+      project: row.project ?? null,
+      branch: row.branch,
+      path: row.path,
+      projections: await projectionsIn(row.path).catch(() => [])
+    }))
+  )
+  list.sort((a, b) => (a.project ?? a.name).localeCompare(b.project ?? b.name) || a.name.localeCompare(b.name))
+  return {
+    focused: context
+      ? {
+          id: context.workspaceId ?? null,
+          name: context.displayName,
+          local: list.some((workspace) => workspace.id === context.workspaceId)
+        }
+      : null,
+    workspaces: list
   }
+}
+
+const samePath = (a: string, b: string) =>
+  a.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase() === b.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
+
+/** The local workspace at `path`. Setup writes files, so it only works on a workspace Orca
+ *  lists, never on whatever path a caller names. */
+async function workspaceAt(orca: OrcaWorkerApi, path: string): Promise<LocalWorkspace> {
+  const found = (await workspaces(orca)).workspaces.find((workspace) => samePath(workspace.path, String(path)))
+  if (!found) throw new Error('That is not a local workspace in Orca.')
+  return found
+}
+
+export async function candidatesIn(path: string): Promise<Candidate[]> {
+  type Listed = { candidates?: { id: string; title?: string; description?: string; requiresTrust?: boolean; adopted?: unknown }[] }
+  const listed = JSON.parse(await run('projections', ['explore', '--list', '--json'], path, 120_000)) as Listed
+  return (listed.candidates ?? []).map((candidate) => ({
+    id: candidate.id,
+    title: candidate.title ?? candidate.id,
+    description: candidate.description ?? '',
+    requiresTrust: candidate.requiresTrust === true,
+    adopted: candidate.adopted != null
+  }))
+}
+
+/** Adopts without bookmarks, which is the part of `adopt` that would run extractors. */
+export async function adopt(path: string, ids: string[]): Promise<{ adopted: string[]; patched: string[] }> {
+  if (!Array.isArray(ids) || !ids.length || ids.some((id) => typeof id !== 'string' || !/^[\w.-]+$/.test(id)))
+    throw new Error('Choose at least one projection.')
+  type Adopted = { adopted?: string[]; files?: { path: string }[] }
+  const result = JSON.parse(
+    await run('projections', ['adopt', ...ids, '--bookmarks', '0', '--json'], path, 120_000)
+  ) as Adopted
+  const patched: string[] = []
+  if (process.platform === 'win32') {
+    for (const file of result.files ?? []) {
+      const full = join(path, file.path)
+      const definition = await readJson<{ id?: string } & Record<string, unknown>>(full)
+      const fixed = definition && withWindowsDotnetEnvironment(definition)
+      if (!fixed) continue
+      await writeFile(full, `${JSON.stringify(fixed, null, 2)}\n`, 'utf8')
+      patched.push(definition.id ?? file.path)
+    }
+  }
+  return { adopted: result.adopted ?? [], patched }
 }
 
 /** Ids under .github/projections: `<id>.json` (CLI before 0.5) or `<id>/projection.json`. */
@@ -241,7 +305,6 @@ async function probeCli(): Promise<LensState['cli']> {
 }
 
 async function state(orca: OrcaWorkerApi): Promise<LensState> {
-  const workspace = await focused(orca)
   const runs = await listRuns()
   const latest = runs[0]?.counts
   void orca.host
@@ -252,8 +315,7 @@ async function state(orca: OrcaWorkerApi): Promise<LensState> {
     })
     .catch(() => undefined)
   return {
-    workspace,
-    projections: await projectionsIn(workspace?.path ?? null),
+    ...(await workspaces(orca)),
     cli: await cli(),
     runs,
     busy,
@@ -264,12 +326,15 @@ async function state(orca: OrcaWorkerApi): Promise<LensState> {
 }
 
 async function render(orca: OrcaWorkerApi, projection: string, checkout?: string): Promise<void> {
-  // An explicit checkout lets an agent or the CLI render a repository that is not focused.
-  const workspace = checkout
-    ? { id: null, name: basename(checkout), branch: await run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], checkout), path: checkout }
-    : await focused(orca)
-  if (!workspace?.path) throw new Error('Focus a local workspace first.')
-  const { path: cwd, name: repo, branch } = workspace
+  const known = await workspaces(orca)
+  const listed = checkout
+    ? known.workspaces.find((workspace) => samePath(workspace.path, checkout))
+    : known.workspaces.find((workspace) => workspace.id === known.focused?.id)
+  if (!listed && !checkout) throw new Error('Pick a local workspace first.')
+  // A path Orca does not list still renders, so an agent or a terminal can point at any checkout.
+  const cwd = listed?.path ?? (checkout as string)
+  const repo = listed ? (listed.project ?? listed.name) : basename(cwd)
+  const branch = listed?.branch ?? (await run('git', ['rev-parse', '--abbrev-ref', 'HEAD'], cwd))
   const say = (message: string | null) => {
     busy = message
     orca.panels.post('lens.progress', { message })
@@ -367,6 +432,21 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('lens.changes', async ({ runId }) =>
     changeItems(await readJson<Comparison>(join(runDir(runId), 'compare.json')), CHANGE_LIMIT)
   )
+
+  orca.panels.handle('lens.setup', async ({ path }) => {
+    orca.panels.post('lens.setup', { workspaceId: (await workspaceAt(orca, path)).id })
+    return { shown: true }
+  })
+
+  orca.panels.handle('lens.candidates', async ({ path }) => ({
+    candidates: await candidatesIn((await workspaceAt(orca, path)).path)
+  }))
+
+  orca.panels.handle('lens.adopt', async ({ path, ids }) => {
+    const result = await adopt((await workspaceAt(orca, path)).path, ids)
+    orca.panels.post('lens.changed', { runId: null })
+    return result
+  })
 
   // Lets an agent or the CLI steer every open panel: `orca plugin dev request . lens.show`.
   orca.panels.handle('lens.show', ({ runId, tab }) => {
