@@ -24,6 +24,8 @@ export type RunSummary = {
   head: string
   /** The ref the base was picked by, such as `v1.2.0`; null when it is the branch point. */
   against: string | null
+  /** The checkout it was rendered from; null for renders made before this was recorded. */
+  path: string | null
   /** `seeded` renders were generated ahead of time; `live` ones by the Render button. */
   source: 'seeded' | 'live'
   createdAt: string
@@ -96,11 +98,11 @@ declare module 'orca' {
       input: { projection: string; path?: string; against?: string }
       output: { started: boolean; reason?: string }
     }
-    /** What a local workspace's branch can be compared against. `branchPoint` and `previous`
-     *  are short SHAs; `branchPoint` is null when the branch has not left the default one. */
+    /** What a local workspace's branch can be compared against. `head`, `branchPoint` and
+     *  `previous` are short SHAs; `branchPoint` is null when the branch has not left the default one. */
     'lens.refs': {
       input: { path: string }
-      output: { branchPoint: string | null; previous: string | null; branches: RefChoice[]; tags: RefChoice[] }
+      output: { head: string; branchPoint: string | null; previous: string | null; branches: RefChoice[]; tags: RefChoice[] }
     }
     /** Opens the setup sheet for a local workspace in every open panel. */
     'lens.setup': { input: { path: string }; output: { shown: boolean } }

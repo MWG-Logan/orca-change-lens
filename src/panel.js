@@ -14,7 +14,6 @@ window.addEventListener('unhandledrejection', (event) => {
 // arrives through orca.plugin.request; the frame has no network or file access of its own.
 const $ = (id) => document.getElementById(id)
 const el = {
-  run: $('run'),
   meta: $('meta'),
   counts: $('counts'),
   tabs: { page: $('tab-page'), list: $('tab-list') },
@@ -29,13 +28,10 @@ const el = {
   cli: $('cli'),
   render: $('render'),
   workspace: $('workspace'),
-  renderRow: $('render-row'),
   against: $('against'),
   againstRef: $('against-ref'),
   projection: $('projection'),
   renderGo: $('render-go'),
-  setupRow: $('setup-row'),
-  setupHint: $('setup-hint'),
   setupGo: $('setup-go'),
   setup: $('view-setup'),
   setupTitle: $('setup-title'),
@@ -53,9 +49,11 @@ const HEADING = { modified: 'Changed', added: 'Added', removed: 'Removed' }
 let state = null
 let current = null // the selected RunSummary
 let tab = 'page'
+let tabWanted = null // the tab the next selected run opens on
 let generation = 0 // bumps on every run switch, so stale loads stop
 // Explore: the embeddable page is a few MB, so keep the last couple rather than refetching.
 const embeds = new Map()
+let embedShown = null // the run whose page is in the frame
 // The CLI's page assumes a wide window, so a few things are adjusted for a sidebar. Its details
 // header squeezes the title and the id onto one line and truncates both: let the title wrap
 // onto a line of its own. Its docked details pane has a fixed width: take the width from a
@@ -253,7 +251,7 @@ function select(run) {
   if (!run) {
     el.pageOpen.hidden = true
     showTab('page')
-    note(el.pageNote, 'No renders yet', firstStep())
+    note(el.pageNote, 'Nothing rendered here yet', firstStep())
     return
   }
   const range = `${run.against ? `${run.against} (${run.base})` : run.base}..${run.head}`
@@ -270,7 +268,8 @@ function select(run) {
     el.listCount.hidden = false
     el.listCount.textContent = String(entities)
   }
-  showTab(run.embedSize ? 'page' : 'list')
+  showTab(tabWanted ?? (run.embedSize ? 'page' : 'list'))
+  tabWanted = null
 }
 
 /** What stands between this person and a first render. */
@@ -278,34 +277,124 @@ function firstStep() {
   if (!state?.cli.ok) return `${state?.cli.error ?? 'The projections CLI is not available.'} Install it from github.com/githubnext/projections.`
   if (!state.workspaces.length) return 'Live renders need a git workspace on this machine, and Orca lists none.'
   const chosen = target()
-  if (!chosen) return 'The focused workspace is not on this machine. Pick a local one at the bottom.'
-  if (!chosen.projections.length) return `${labelOf(chosen)} has no projections yet. Choose Set up projections at the bottom.`
-  return 'Pick a projection at the bottom and choose Render branch.'
+  if (!chosen) return 'The focused workspace is not on this machine. Pick a local one at the top.'
+  if (!chosen.projections.length) return `${labelOf(chosen)} has no projections yet. Choose Set up at the top.`
+  if (chosenAgainst() === undefined) return 'Type the ref or SHA to compare against, then press Enter.'
+  if (state.busy) return 'A render is running. This one can start when it finishes.'
+  return 'This comparison has not been rendered. Press ↻ to render it; that runs the repository\'s build.'
 }
 
-// ---- Workspace and setup -------------------------------------------------------------------
+// ---- What is shown -------------------------------------------------------------------------
 
-// The workspace renders and setup act on: the one picked here, else the one focused in Orca.
-let picked = null
+// Three choices decide the render on screen: a workspace, what its branch is compared against,
+// and a projection. Changing the projection or the comparison shows that render, and makes it
+// first when there is none. Changing the workspace only ever shows what exists.
+let picked = null // the workspace chosen here; null follows the one focused in Orca
+let projectionWanted = null // a projection to select when the list is next drawn
+let againstWanted // a comparison to select when its list is next drawn; undefined keeps the choice
+let pinned = null // a render shown by id that no workspace here accounts for
+let forced = null // a render to draw again although it is already the one shown
+let headOf = null // the chosen workspace's HEAD, to tell when its render is behind
+const OTHER = '?' // the comparison entry that shows the box for typing a ref
+
 const labelOf = (workspace) =>
   `${workspace.project && workspace.project !== workspace.name ? `${workspace.project} / ` : ''}${workspace.name}`
+const shortRef = (ref) => ref.replace(/^refs\/(heads|tags|remotes)\//, '')
+const plainPath = (path) => path.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
 function target() {
   const id = picked ?? state?.focused?.id
   return state?.workspaces.find((workspace) => workspace.id === id) ?? null
 }
+/** A workspace's renders, newest first. Ones made before the path was recorded go by name. */
+function runsOf(workspace) {
+  return state.runs.filter((run) =>
+    run.path ? plainPath(run.path) === plainPath(workspace.path) : run.repo === (workspace.project ?? workspace.name)
+  )
+}
+/** The comparison chosen: null is the branch point, undefined a ref not typed yet. */
+function chosenAgainst() {
+  if (el.against.value === OTHER) return shortRef(el.againstRef.value.trim()) || undefined
+  return el.against.value ? shortRef(el.against.value) : null
+}
+function setAgainst(label) {
+  const match = label == null ? null : [...el.against.options].find((made) => made.value && made.value !== OTHER && shortRef(made.value) === label)
+  if (label === undefined) el.against.value = OTHER
+  else if (label === null) el.against.value = ''
+  else if (match) el.against.value = match.value
+  else {
+    el.against.value = OTHER
+    el.againstRef.value = label
+  }
+  el.againstRef.hidden = el.against.value !== OTHER
+}
+
+function show(run) {
+  if (run || current) select(run)
+  else note(el.pageNote, 'Nothing rendered here yet', firstStep())
+}
+
+/** Puts the render the three choices name on screen. `make` renders it when there is none. */
+function sync(make) {
+  if (pinned) return
+  const chosen = target()
+  const projection = el.projection.value
+  if (!chosen || !projection) return show(null)
+  const against = chosenAgainst()
+  const run = against === undefined ? null : runsOf(chosen).find((made) => made.projection === projection && (made.against ?? null) === against)
+  const behind = Boolean(run && headOf && run.head !== headOf)
+  el.renderGo.classList.toggle('stale', behind)
+  el.renderGo.title = `${behind ? `The branch has moved on since this render (${run.head}). ` : ''}Render again. Runs the repository's own build.`
+  if (run) {
+    if (run.id !== current?.id || forced === run.id) select(run)
+    forced = null
+    return
+  }
+  show(null)
+  if (make && against !== undefined && !state.busy && state.cli.ok) void startRender().catch(fail)
+}
+
+/** Points the three choices at a render, or pins it when no workspace here made it. */
+function adopt(run) {
+  const chosen = target()
+  // A render of a projection its workspace no longer has cannot be reached through the lists.
+  const made = (workspace) => runsOf(workspace).includes(run) && workspace.projections.includes(run.projection)
+  const home = chosen && made(chosen) ? chosen : state.workspaces.find(made)
+  if (!home) {
+    pinned = run.id
+    return select(run)
+  }
+  pinned = null
+  if (home.id !== chosen?.id) picked = home.id
+  projectionWanted = run.projection
+  againstWanted = run.against ?? null
+}
+
+async function startRender() {
+  const chosen = target()
+  const against = el.against.value === OTHER ? el.againstRef.value.trim() : el.against.value
+  if (!chosen || !el.projection.value) return
+  if (el.against.value === OTHER && !against) return el.againstRef.focus()
+  const answer = await orca.plugin.request('lens.render', { projection: el.projection.value, path: chosen.path, against })
+  if (!answer.started) return say(answer.reason ?? 'Could not start.', true)
+  el.renderGo.disabled = true
+  el.dot.className = 'dot working'
+}
+
+function option(value, text) {
+  const made = node('option', '', text)
+  made.value = value
+  return made
+}
 
 function drawWorkspaces() {
   if (picked && !state.workspaces.some((workspace) => workspace.id === picked)) picked = null
-  const follow = node('option', '', `Follow focus: ${state.focused ? state.focused.name : 'nothing focused'}${state.focused && !state.focused.local ? ' (not on this machine)' : ''}`)
-  follow.value = ''
+  const follow = option('', `Follow focus: ${state.focused ? state.focused.name : 'nothing focused'}${state.focused && !state.focused.local ? ' (not on this machine)' : ''}`)
   const group = (label, list) => {
     const made = node('optgroup')
     made.label = `${label} (${list.length})`
     for (const workspace of list) {
       const count = workspace.projections.length
-      const option = node('option', '', `${labelOf(workspace)}${workspace.branch && workspace.branch !== workspace.name ? ` · ${workspace.branch}` : ''}${count ? ` · ${count} projection${count === 1 ? '' : 's'}` : ''}`)
-      option.value = workspace.id
-      made.append(option)
+      made.append(option(workspace.id, `${labelOf(workspace)}${workspace.branch && workspace.branch !== workspace.name ? ` · ${workspace.branch}` : ''}${count ? ` · ${count} projection${count === 1 ? '' : 's'}` : ''}`))
     }
     return made
   }
@@ -315,56 +404,47 @@ function drawWorkspaces() {
   el.workspace.value = picked ?? ''
 
   const chosen = target()
-  const keep = el.projection.value
-  el.projection.replaceChildren(
-    ...(chosen?.projections ?? []).map((id) => {
-      const option = node('option', '', id)
-      option.value = id
-      return option
-    })
-  )
-  // Adopting more lives at the end of the list it adds to.
-  const more = node('option', '', 'Add projections…')
-  more.value = ADD
-  el.projection.append(more)
-  if (chosen?.projections.includes(keep)) el.projection.value = keep
-  projectionShown = el.projection.value
-  el.renderRow.hidden = !chosen?.projections.length
-  el.against.disabled = el.renderRow.hidden
-  if (el.renderRow.hidden) {
-    againstFor = null
-    el.against.replaceChildren(node('option', '', 'Branch point'))
-    el.againstRef.hidden = true
-  } else void drawAgainst(chosen).catch(fail)
-  el.setupRow.hidden = !el.renderRow.hidden
+  const ids = chosen?.projections ?? []
+  const keep = projectionWanted ?? el.projection.value
+  projectionWanted = null
+  el.projection.replaceChildren(...(ids.length ? ids.map((id) => option(id, id)) : [option('', chosen ? 'No projections yet' : 'No workspace on this machine')]))
+  el.projection.disabled = !ids.length
+  if (ids.includes(keep)) el.projection.value = keep
+  else if (ids.length) {
+    // Nothing chosen yet for this workspace: start on its newest render.
+    const newest = runsOf(chosen).find((run) => ids.includes(run.projection))
+    if (newest) {
+      el.projection.value = newest.projection
+      againstWanted = newest.against ?? null
+    }
+  }
   el.setupGo.hidden = !chosen
-  el.setupGo.title = chosen ? `${labelOf(chosen)} has no projections yet. This lists the ones the CLI proposes for it.` : ''
-  el.setupHint.hidden = Boolean(chosen)
-  el.setupHint.textContent = 'Pick a workspace on this machine to render.'
-  if (!current) note(el.pageNote, 'No renders yet', firstStep())
+  el.setupGo.className = ids.length ? 'ghost' : 'primary'
+  el.setupGo.disabled = !state.cli.ok
+  el.renderGo.disabled = !ids.length || Boolean(state.busy) || !state.cli.ok
+  el.against.disabled = !ids.length
+  if (ids.length) return void drawAgainst(chosen).catch(fail)
+  againstFor = null
+  headOf = null
+  el.against.replaceChildren(option('', 'Branch point'))
+  el.againstRef.hidden = true
+  sync(false)
 }
 
-const ADD = '+' // the projection list's last entry, which opens setup instead of selecting
-let projectionShown = ''
-// What the render is compared with. '' is the branch point; OTHER shows the box for typing a ref.
-const OTHER = '?'
-let againstFor = null // the workspace the list was last drawn for
+let againstFor = null // the workspace the comparison list was last drawn for
 async function drawAgainst(workspace) {
   const answer = await orca.plugin.request('lens.refs', { path: workspace.path })
   if (target()?.id !== workspace.id) return
-  const option = (value, text) => {
-    const made = node('option', '', text)
-    made.value = value
-    return made
-  }
   const group = (label, list) => {
     const made = node('optgroup')
     made.label = label
     made.append(...list.map((choice) => option(choice.ref, `${choice.name}${choice.date ? ` · ${choice.date}` : ''}`)))
     return made
   }
-  const keep = againstFor === workspace.id ? el.against.value : ''
+  const keep = againstWanted !== undefined ? againstWanted : againstFor === workspace.id ? chosenAgainst() : null
+  againstWanted = undefined
   againstFor = workspace.id
+  headOf = answer.head
   el.against.replaceChildren(
     option('', answer.branchPoint ? `Branch point · ${answer.branchPoint}` : 'Branch point (none yet: previous commit)'),
     ...(answer.previous ? [option('HEAD~1', `Previous commit · ${answer.previous}`)] : []),
@@ -372,9 +452,11 @@ async function drawAgainst(workspace) {
     ...(answer.tags.length ? [group('Tags', answer.tags)] : []),
     option(OTHER, 'Other ref or SHA…')
   )
-  el.against.value = [...el.against.options].some((made) => made.value === keep) ? keep : ''
-  el.againstRef.hidden = el.against.value !== OTHER
+  setAgainst(keep)
+  sync(false)
 }
+
+// ---- Setup ---------------------------------------------------------------------------------
 
 let setupFor = null // the workspace the setup sheet is open on
 function closeSetup() {
@@ -451,30 +533,23 @@ async function adoptPicked() {
 
 async function refresh(preferId) {
   state = await orca.plugin.request('lens.state')
-  const keep = preferId ?? current?.id
-  el.run.replaceChildren(
-    ...state.runs.map((run) => {
-      const option = node('option', '', run.title)
-      option.value = run.id
-      return option
-    })
-  )
-  el.run.disabled = !state.runs.length
-  const next = state.runs.find((run) => run.id === keep) ?? state.runs[0] ?? null
-  if (next) el.run.value = next.id
-  if (next?.id !== current?.id || !current || preferId) select(next)
+  const made = preferId ? state.runs.find((run) => run.id === preferId) : null
+  if (made) {
+    forced = made.id
+    adopt(made)
+  }
+  if (pinned && !state.runs.some((run) => run.id === pinned)) pinned = null
 
   el.cli.className = state.cli.ok ? 'cli' : 'cli bad'
   el.cli.textContent = state.cli.ok ? `projections ${state.cli.version}` : `Live renders are off: ${state.cli.error}`
   el.dot.className = `dot ${state.busy ? 'working' : state.cli.ok ? 'ok' : 'bad'}`
-  el.render.hidden = !(state.cli.ok && state.workspaces.length)
-  el.renderGo.disabled = Boolean(state.busy)
-  drawWorkspaces()
+  el.render.hidden = !state.workspaces.length
+  if (state.workspaces.length) drawWorkspaces()
+  else show(state.runs.find((run) => run.id === current?.id) ?? state.runs[0] ?? null)
   if (state.busy) say(state.busy)
   else if (state.lastError) say(`Last render failed: ${state.lastError}`, true)
 }
 
-el.run.addEventListener('change', () => select(state.runs.find((run) => run.id === el.run.value) ?? null))
 for (const name of TABS) el.tabs[name].addEventListener('click', () => showTab(name))
 $('tab-page').parentElement.addEventListener('keydown', (event) => {
   if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
@@ -488,35 +563,25 @@ el.pageOpen.addEventListener('click', async () => {
   const answer = await orca.plugin.request('lens.open', { runId: current.id })
   say(answer.opened ? 'Opened in your browser.' : 'Could not open the page.', !answer.opened)
 })
-el.renderGo.addEventListener('click', async () => {
-  const chosen = target()
-  if (!chosen) return
-  const against = el.against.value === OTHER ? el.againstRef.value.trim() : el.against.value
-  if (el.against.value === OTHER && !against) {
-    el.againstRef.focus()
-    return say('Type a ref or SHA to compare against.', true)
-  }
-  const answer = await orca.plugin.request('lens.render', { projection: el.projection.value, path: chosen.path, against })
-  if (!answer.started) return say(answer.reason ?? 'Could not start.', true)
-  el.renderGo.disabled = true
-  el.dot.className = 'dot working'
-})
-el.against.addEventListener('change', () => {
-  el.againstRef.hidden = el.against.value !== OTHER
-  if (!el.againstRef.hidden) el.againstRef.focus()
-})
-el.againstRef.addEventListener('keydown', (event) => event.key === 'Enter' && el.renderGo.click())
+el.renderGo.addEventListener('click', () => void startRender().catch(fail))
 el.workspace.addEventListener('change', () => {
   picked = el.workspace.value || null
+  pinned = null
   closeSetup()
   drawWorkspaces()
 })
-el.setupGo.addEventListener('click', () => void openSetup())
 el.projection.addEventListener('change', () => {
-  if (el.projection.value !== ADD) return void (projectionShown = el.projection.value)
-  el.projection.value = projectionShown
-  void openSetup()
+  pinned = null
+  sync(true)
 })
+el.against.addEventListener('change', () => {
+  pinned = null
+  el.againstRef.hidden = el.against.value !== OTHER
+  if (!el.againstRef.hidden) el.againstRef.focus()
+  sync(true)
+})
+el.againstRef.addEventListener('change', () => sync(true))
+el.setupGo.addEventListener('click', () => void openSetup())
 el.setupCancel.addEventListener('click', closeSetup)
 el.setupAdopt.addEventListener('click', () => void adoptPicked())
 el.setupList.addEventListener('change', countPicked)
@@ -527,7 +592,7 @@ el.setupAll.addEventListener('change', () => {
 
 orca.plugin.on('lens.progress', ({ message }) => {
   if (message !== null) return say(message, message.startsWith('Failed'))
-  el.renderGo.disabled = false
+  el.renderGo.disabled = el.projection.disabled
   el.dot.className = `dot ${state?.cli.ok ? 'ok' : 'bad'}`
 })
 orca.plugin.on('lens.changed', ({ runId }) => {
@@ -541,13 +606,16 @@ orca.plugin.on('lens.changed', ({ runId }) => {
 orca.plugin.on('lens.show', ({ runId, tab: wanted }) => {
   const run = state?.runs.find((candidate) => candidate.id === runId)
   if (!run) return
-  el.run.value = run.id
-  if (run.id !== current?.id) select(run)
-  showTab(wanted)
+  closeSetup()
+  if (run.id === current?.id) return showTab(wanted)
+  tabWanted = wanted
+  adopt(run)
+  if (!pinned) drawWorkspaces()
 })
 orca.plugin.on('lens.setup', ({ workspaceId }) => {
   if (!state?.workspaces.some((workspace) => workspace.id === workspaceId)) return
   picked = workspaceId
+  pinned = null
   drawWorkspaces()
   void openSetup()
 })

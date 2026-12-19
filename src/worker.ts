@@ -28,6 +28,8 @@ type Meta = {
   base: string
   head: string
   against?: string | null
+  /** The checkout it was rendered from. */
+  path?: string
   source: 'seeded' | 'live'
   createdAt: string
   counts?: Counts | null
@@ -146,6 +148,7 @@ async function listRuns(): Promise<RunSummary[]> {
       base: meta.base,
       head: meta.head,
       against: meta.against ?? null,
+      path: meta.path ?? null,
       source: meta.source,
       createdAt: meta.createdAt,
       counts: meta.counts ?? null,
@@ -350,6 +353,7 @@ async function refsIn(cwd: string) {
     cwd
   )
   return {
+    head: head.slice(0, 7),
     branchPoint: (await branchPoint(cwd, head))?.slice(0, 7) ?? null,
     previous: previous?.slice(0, 7) ?? null,
     ...refChoices(listed, head)
@@ -423,6 +427,7 @@ async function render(orca: OrcaWorkerApi, projection: string, checkout?: string
       base: base.slice(0, 7),
       head: head.slice(0, 7),
       against: against ? shortRef(checkRef(against)) : null,
+      path: cwd,
       source: 'live',
       createdAt: new Date().toISOString()
     }

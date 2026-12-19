@@ -91,11 +91,20 @@ header {
   display: grid;
   gap: 8px;
 }
-.picker select {
-  width: 100%;
+select.lead {
   font-weight: 600;
   font-size: 13px;
   padding: 6px 8px;
+}
+button.icon {
+  font-size: 14px;
+  line-height: 1;
+  padding: 6px 9px;
+}
+button.icon.stale {
+  color: var(--orca-primary-foreground);
+  background: var(--orca-primary);
+  border-color: transparent;
 }
 .summary {
   display: flex;
@@ -347,9 +356,6 @@ footer {
 }
 .row.ends input[type='text'] {
   flex: 1 0 100%;
-}
-#setup-go {
-  flex: 1;
 }
 .row {
   display: flex;
