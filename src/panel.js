@@ -30,12 +30,10 @@ const el = {
   render: $('render'),
   workspace: $('workspace'),
   renderRow: $('render-row'),
-  againstRow: $('against-row'),
   against: $('against'),
   againstRef: $('against-ref'),
   projection: $('projection'),
   renderGo: $('render-go'),
-  setupMore: $('setup-more'),
   setupRow: $('setup-row'),
   setupHint: $('setup-hint'),
   setupGo: $('setup-go'),
@@ -325,16 +323,29 @@ function drawWorkspaces() {
       return option
     })
   )
+  // Adopting more lives at the end of the list it adds to.
+  const more = node('option', '', 'Add projections…')
+  more.value = ADD
+  el.projection.append(more)
   if (chosen?.projections.includes(keep)) el.projection.value = keep
+  projectionShown = el.projection.value
   el.renderRow.hidden = !chosen?.projections.length
-  el.againstRow.hidden = el.renderRow.hidden
-  if (!el.againstRow.hidden) void drawAgainst(chosen).catch(fail)
+  el.against.disabled = el.renderRow.hidden
+  if (el.renderRow.hidden) {
+    againstFor = null
+    el.against.replaceChildren(node('option', '', 'Branch point'))
+    el.againstRef.hidden = true
+  } else void drawAgainst(chosen).catch(fail)
   el.setupRow.hidden = !el.renderRow.hidden
   el.setupGo.hidden = !chosen
-  el.setupHint.textContent = chosen ? 'No projections adopted in this workspace yet.' : 'Pick a workspace on this machine to render.'
+  el.setupGo.title = chosen ? `${labelOf(chosen)} has no projections yet. This lists the ones the CLI proposes for it.` : ''
+  el.setupHint.hidden = Boolean(chosen)
+  el.setupHint.textContent = 'Pick a workspace on this machine to render.'
   if (!current) note(el.pageNote, 'No renders yet', firstStep())
 }
 
+const ADD = '+' // the projection list's last entry, which opens setup instead of selecting
+let projectionShown = ''
 // What the render is compared with. '' is the branch point; OTHER shows the box for typing a ref.
 const OTHER = '?'
 let againstFor = null // the workspace the list was last drawn for
@@ -501,7 +512,11 @@ el.workspace.addEventListener('change', () => {
   drawWorkspaces()
 })
 el.setupGo.addEventListener('click', () => void openSetup())
-el.setupMore.addEventListener('click', () => void openSetup())
+el.projection.addEventListener('change', () => {
+  if (el.projection.value !== ADD) return void (projectionShown = el.projection.value)
+  el.projection.value = projectionShown
+  void openSetup()
+})
 el.setupCancel.addEventListener('click', closeSetup)
 el.setupAdopt.addEventListener('click', () => void adoptPicked())
 el.setupList.addEventListener('change', countPicked)

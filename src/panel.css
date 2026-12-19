@@ -342,8 +342,14 @@ footer {
   display: grid;
   gap: 6px;
 }
-.render > select {
-  width: 100%;
+.row.ends {
+  flex-wrap: wrap;
+}
+.row.ends input[type='text'] {
+  flex: 1 0 100%;
+}
+#setup-go {
+  flex: 1;
 }
 .row {
   display: flex;

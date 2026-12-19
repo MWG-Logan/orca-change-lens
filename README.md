@@ -17,9 +17,9 @@ A **projection** is one structural view of a repository that the CLI knows how t
 | Header | The render you are looking at, and how many entities it added, removed and changed. **Links** counts the relationships (graph edges) that changed alongside them. |
 | Explore | The Projections viewer itself. Its toolbar switches between a diff, side by side, an animation, and before/after; **Changes / All** hides or shows what did not change. Click anything for its details. |
 | Changes | Every changed entity as a list: changed first, then added, then removed. Each has its version move or signature and the project or file it belongs to. Type to filter. |
-| Against (bottom) | What the branch is compared with: where it left the default branch, the previous commit, a recent branch or tag, or a ref you type. |
+| Against (bottom, after **vs**) | What the branch is compared with: where it left the default branch, the previous commit, a recent branch or tag, or a ref you type. |
 | Workspace switcher (bottom) | Which checkout **Render branch** acts on. It follows the workspace focused in Orca until you pick another, and lists every git workspace on this machine under **Ready to render** or **Not set up**. |
-| Set up | For a workspace with no projections: the ones the CLI proposes for it, as a checklist. **Adopt** writes the ticked ones into the checkout. **+ Add** opens the same list later, with the adopted ones marked. |
+| Set up | For a workspace with no projections: the ones the CLI proposes for it, as a checklist. **Adopt** writes the ticked ones into the checkout. **Add projections…**, the last entry in the projection list, opens the same checklist later with the adopted ones marked. |
 | Status bar | The newest render's counts, such as `+204 −20 ~73`. |
 
 In Explore, drag the left edge of the details pane to resize it; double-click the edge to put it back. **Browser ↗** opens the render as a standalone page in your browser.
