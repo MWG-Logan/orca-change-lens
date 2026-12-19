@@ -40,6 +40,7 @@ body {
 /* Controls */
 select,
 button,
+input[type='text'],
 input[type='search'] {
   font: inherit;
   color: var(--orca-foreground);
@@ -350,9 +351,16 @@ footer {
   gap: 6px;
 }
 .row select,
-.row .hint {
+.row .hint,
+.row input[type='text'] {
   flex: 1;
   min-width: 0;
+}
+.row .hint.against {
+  flex: none;
+}
+.row input[type='text'] {
+  font-family: var(--orca-font-mono, ui-monospace, monospace);
 }
 .hint {
   color: var(--orca-muted-foreground);

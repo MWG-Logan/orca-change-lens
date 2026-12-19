@@ -9,6 +9,7 @@ import type { OrcaWorkerApi } from 'orca/worker'
 import { changeItems, countsOf, type Comparison } from './changes'
 import { withWindowsDotnetEnvironment } from './definitions'
 import type { Candidate, Counts, LensState, LocalWorkspace, RunSummary } from './protocol'
+import { checkRef, REF_FORMAT, refChoices, shortRef } from './refs'
 
 const RUNS = join(process.env.LOCALAPPDATA ?? join(homedir(), '.cache'), 'change-lens', 'runs')
 /** Characters of page HTML per `lens.page` answer; JSON escaping can nearly double them. */
@@ -26,6 +27,7 @@ type Meta = {
   projection: string
   base: string
   head: string
+  against?: string | null
   source: 'seeded' | 'live'
   createdAt: string
   counts?: Counts | null
@@ -143,6 +145,7 @@ async function listRuns(): Promise<RunSummary[]> {
       projection: meta.projection,
       base: meta.base,
       head: meta.head,
+      against: meta.against ?? null,
       source: meta.source,
       createdAt: meta.createdAt,
       counts: meta.counts ?? null,
@@ -332,7 +335,28 @@ async function state(orca: OrcaWorkerApi): Promise<LensState> {
   }
 }
 
-async function render(orca: OrcaWorkerApi, projection: string, checkout?: string): Promise<void> {
+/** Where the branch left the default branch, or null when it has not (or there is no remote). */
+async function branchPoint(cwd: string, head: string): Promise<string | null> {
+  const base = await run('git', ['merge-base', 'HEAD', 'origin/HEAD'], cwd).catch(() => null)
+  return base && base !== head ? base : null
+}
+
+async function refsIn(cwd: string) {
+  const head = await run('git', ['rev-parse', 'HEAD'], cwd)
+  const previous = await run('git', ['rev-parse', '--verify', '--quiet', 'HEAD~1'], cwd).catch(() => null)
+  const listed = await run(
+    'git',
+    ['for-each-ref', '--sort=-creatordate', `--format=${REF_FORMAT}`, 'refs/heads', 'refs/remotes', 'refs/tags'],
+    cwd
+  )
+  return {
+    branchPoint: (await branchPoint(cwd, head))?.slice(0, 7) ?? null,
+    previous: previous?.slice(0, 7) ?? null,
+    ...refChoices(listed, head)
+  }
+}
+
+async function render(orca: OrcaWorkerApi, projection: string, checkout?: string, against?: string): Promise<void> {
   const known = await workspaces(orca)
   const listed = checkout
     ? known.workspaces.find((workspace) => samePath(workspace.path, checkout))
@@ -347,14 +371,15 @@ async function render(orca: OrcaWorkerApi, projection: string, checkout?: string
     orca.panels.post('lens.progress', { message })
   }
   say('Finding the base commit…')
-  let base: string
-  try {
-    base = await run('git', ['merge-base', 'HEAD', 'origin/HEAD'], cwd)
-  } catch {
-    base = await run('git', ['rev-parse', 'HEAD~1'], cwd)
-  }
   const head = await run('git', ['rev-parse', 'HEAD'], cwd)
-  if (base === head) base = await run('git', ['rev-parse', 'HEAD~1'], cwd)
+  let base: string
+  if (against) {
+    const ref = checkRef(against)
+    base = await run('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], cwd).catch(() => {
+      throw new Error(`${shortRef(ref)} is not a commit in this repository.`)
+    })
+    if (base === head) throw new Error(`${shortRef(ref)} is the commit this branch is on, so there is nothing to compare.`)
+  } else base = (await branchPoint(cwd, head)) ?? (await run('git', ['rev-parse', 'HEAD~1'], cwd))
   const id = `${repo}-${projection}-${head.slice(0, 7)}`.replace(/[^\w.-]+/g, '-')
   // Built beside its final place and swapped in at the end, so a failed render neither shows up
   // half-made nor takes the previous render of this commit with it.
@@ -397,6 +422,7 @@ async function render(orca: OrcaWorkerApi, projection: string, checkout?: string
       projection,
       base: base.slice(0, 7),
       head: head.slice(0, 7),
+      against: against ? shortRef(checkRef(against)) : null,
       source: 'live',
       createdAt: new Date().toISOString()
     }
@@ -413,11 +439,13 @@ export default function activate(orca: OrcaWorkerApi): void {
     return { size: page.length, offset, chunk, done: offset + chunk.length >= page.length }
   })
 
-  orca.panels.handle('lens.render', async ({ projection, path }) => {
+  orca.panels.handle('lens.refs', async ({ path }) => refsIn((await workspaceAt(orca, path)).path))
+
+  orca.panels.handle('lens.render', async ({ projection, path, against }) => {
     if (busy) return { started: false, reason: 'A render is already running.' }
     busy = 'Starting…'
     lastError = null
-    void render(orca, projection, path).catch((error) => {
+    void render(orca, projection, path, against || undefined).catch((error) => {
       busy = null
       lastError = error instanceof Error ? error.message : String(error)
       console.error(`render failed: ${lastError}`)

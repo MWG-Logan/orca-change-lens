@@ -17,6 +17,7 @@ A **projection** is one structural view of a repository that the CLI knows how t
 | Header | The render you are looking at, and how many entities it added, removed and changed. **Links** counts the relationships (graph edges) that changed alongside them. |
 | Explore | The Projections viewer itself. Its toolbar switches between a diff, side by side, an animation, and before/after; **Changes / All** hides or shows what did not change. Click anything for its details. |
 | Changes | Every changed entity as a list: changed first, then added, then removed. Each has its version move or signature and the project or file it belongs to. Type to filter. |
+| Against (bottom) | What the branch is compared with: where it left the default branch, the previous commit, a recent branch or tag, or a ref you type. |
 | Workspace switcher (bottom) | Which checkout **Render branch** acts on. It follows the workspace focused in Orca until you pick another, and lists every git workspace on this machine under **Ready to render** or **Not set up**. |
 | Set up | For a workspace with no projections: the ones the CLI proposes for it, as a checklist. **Adopt** writes the ticked ones into the checkout. **+ Add** opens the same list later, with the adopted ones marked. |
 | Status bar | The newest render's counts, such as `+204 −20 ~73`. |
@@ -44,7 +45,7 @@ flowchart LR
 
 **Set up** lists candidates with `projections explore --list` and adopts them with `projections adopt --bookmarks 0`. Neither runs the repository's code; the first build happens when you render.
 
-**Render branch** compares `HEAD` with where the branch left the default branch (`git merge-base HEAD origin/HEAD`), or with the previous commit when those are the same.
+**Render branch** compares `HEAD` with whatever **Against** says. The default, **Branch point**, is where the branch left the default branch (`git merge-base HEAD origin/HEAD`), or the previous commit when those are the same. The other choices are the previous commit, one of the newest eight branches or six tags, or any ref or SHA you type.
 
 The viewer in the panel is the CLI's embeddable export (`--pr-artifact`), not its standalone page. Orca's panel frames refuse the `blob:` frames the standalone page uses; the embeddable one frames its renderer with `srcdoc`, which they allow.
 
@@ -90,7 +91,7 @@ orca plugin update mwg-logan.change-lens
 ## What it can and cannot do to your repositories
 
 - **Render branch runs the repository's own code.** It calls `projections compare --trust`, which lets a projection's extractor restore and build the project at both commits. Only render repositories you would build.
-- **Adopt writes to your checkout, and nothing else does.** It adds one `projection.json` per projection under `.github/projections`, as new uncommitted files, only in a workspace Orca lists and only when you press it. The plugin never commits or pushes; its `git` calls are `merge-base` and `rev-parse`. Everything else it writes goes in its renders folder.
+- **Adopt writes to your checkout, and nothing else does.** It adds one `projection.json` per projection under `.github/projections`, as new uncommitted files, only in a workspace Orca lists and only when you press it. The plugin never commits or pushes; its `git` calls are `merge-base`, `rev-parse` and `for-each-ref`. Everything else it writes goes in its renders folder.
 - **On Windows, Adopt also edits what the CLI wrote for .NET projections.** It adds five standard variable names to the definition's `execution.environment`: `PROCESSOR_ARCHITECTURE`, `ProgramFiles`, `ProgramData`, `APPDATA`, `LOCALAPPDATA`. The CLI passes an extractor only the variables its definition names, and without these `dotnet` fails "verifying workloads" and NuGet with "Value cannot be null (Parameter 'path1')". The names are harmless on other systems, where they are simply unset.
 - **The MCP server runs without `--trust`.** Agents can list, inspect and compare projections, but the CLI will not run repository code or write repository files for them.
 - **It runs as you.** Orca calls this kind of plugin a trusted worker: it is not sandboxed, and can read what you can read. It runs three programs: `projections`, `git`, and your system's file opener for **Browser ↗**. Read `src/worker.ts` before you approve it.
@@ -103,7 +104,7 @@ orca plugin update mwg-logan.change-lens
 - The `projections` MCP server only starts in an agent session whose folder is inside a git repository.
 - Orca blocks the viewer's background layout worker. It lays out on the main thread instead, so a very large graph takes a moment to appear.
 - The two sidebar fixes to the viewer (the wrapping title and the resizable details pane) hook class names from CLI 0.9.0. If a later CLI renames them, those stop applying and everything else carries on.
-- The base of a render is fixed; the panel has no picker for an arbitrary range. An agent or a terminal can render any checkout (see [Working on it](#working-on-it)).
+- A render always ends at the checked-out commit. **Against** moves the other end only.
 - A .NET definition adopted outside the panel (with `projections adopt` in a terminal) does not get the Windows variables. Add the five names above to its `execution.environment` by hand.
 
 ## What was tested
@@ -114,6 +115,7 @@ On Windows 11 with Orca 1.4.314, Projections 0.9.0 and Node 22.22:
 - Rendering through the worker, end to end: the NuGet dependencies of a .NET solution.
 - The panel in Orca: Explore drawing a dependency graph and a public API table, the details pane and its resizing, and the change list.
 - The worker refusing run ids that are not plain names, and clearing what an interrupted render left behind.
+- Comparing against a tag through the worker, and the worker refusing a ref that is not a commit or that reads as an option.
 - Setup against a clone: listing candidates, adopting two, and the Windows variables landing in the .NET one. In Orca: the switcher's list and the setup checklist drawing for a real workspace.
 
 Not tested yet:
@@ -122,7 +124,7 @@ Not tested yet:
 - An agent session using the MCP server's tools. The server starts and answers its handshake.
 - Projections other than .NET ones.
 - A failed render leaving the previous one in place.
-- Pressing the panel's buttons (Render branch, Adopt, Select all): the captures used for testing cannot click, so each was driven through the worker instead.
+- Pressing the panel's buttons (Render branch, Against, Adopt, Select all): the captures used for testing cannot click, so each was driven through the worker instead.
 
 ## Working on it
 
@@ -140,6 +142,7 @@ The worker's handlers can be called without the panel, which is also how an agen
 ```sh
 orca plugin dev request . lens.state
 orca plugin dev request . lens.render --data '{"projection":"nuget-dependencies","path":"C:/src/my-repo"}'
+orca plugin dev request . lens.render --data '{"projection":"nuget-dependencies","path":"C:/src/my-repo","against":"v1.2.0"}'
 orca plugin dev request . lens.show --data '{"runId":"<id>","tab":"list"}'
 orca plugin dev request . lens.setup --data '{"path":"C:/src/my-repo"}'    # opens the setup sheet
 ```

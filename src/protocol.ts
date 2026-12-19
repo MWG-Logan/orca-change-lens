@@ -22,6 +22,8 @@ export type RunSummary = {
   projection: string
   base: string
   head: string
+  /** The ref the base was picked by, such as `v1.2.0`; null when it is the branch point. */
+  against: string | null
   /** `seeded` renders were generated ahead of time; `live` ones by the Render button. */
   source: 'seeded' | 'live'
   createdAt: string
@@ -41,6 +43,14 @@ export type LocalWorkspace = {
   path: string
   /** Projection ids its checkout defines; empty means it is not set up. */
   projections: string[]
+}
+
+/** A branch or tag a render can be compared against. */
+export type RefChoice = {
+  /** The full name, such as `refs/tags/v1.2.0`. */
+  ref: string
+  name: string
+  date: string
 }
 
 /** A projection the CLI proposes for a checkout. */
@@ -79,9 +89,19 @@ declare module 'orca' {
       input: { runId: string; offset: number; kind?: 'page' | 'embed' }
       output: { size: number; offset: number; chunk: string; done: boolean }
     }
-    /** Renders a checkout's branch against its base: the focused workspace's unless `path`
-     *  names another. Runs repository code. */
-    'lens.render': { input: { projection: string; path?: string }; output: { started: boolean; reason?: string } }
+    /** Renders a checkout's branch: the focused workspace's unless `path` names another.
+     *  It is compared with `against`, any ref or SHA, or with where the branch left the
+     *  default branch when that is left out. Runs repository code. */
+    'lens.render': {
+      input: { projection: string; path?: string; against?: string }
+      output: { started: boolean; reason?: string }
+    }
+    /** What a local workspace's branch can be compared against. `branchPoint` and `previous`
+     *  are short SHAs; `branchPoint` is null when the branch has not left the default one. */
+    'lens.refs': {
+      input: { path: string }
+      output: { branchPoint: string | null; previous: string | null; branches: RefChoice[]; tags: RefChoice[] }
+    }
     /** Opens the setup sheet for a local workspace in every open panel. */
     'lens.setup': { input: { path: string }; output: { shown: boolean } }
     /** The projections the CLI proposes for a local workspace. Runs no repository code. */

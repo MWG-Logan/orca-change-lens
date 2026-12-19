@@ -30,6 +30,9 @@ const el = {
   render: $('render'),
   workspace: $('workspace'),
   renderRow: $('render-row'),
+  againstRow: $('against-row'),
+  against: $('against'),
+  againstRef: $('against-ref'),
   projection: $('projection'),
   renderGo: $('render-go'),
   setupMore: $('setup-more'),
@@ -255,8 +258,9 @@ function select(run) {
     note(el.pageNote, 'No renders yet', firstStep())
     return
   }
-  el.meta.textContent = `${run.repo} · ${run.base}..${run.head}`
-  el.meta.title = `${run.repo} · ${run.projection} · ${run.base}..${run.head}`
+  const range = `${run.against ? `${run.against} (${run.base})` : run.base}..${run.head}`
+  el.meta.textContent = `${run.repo} · ${range}`
+  el.meta.title = `${run.repo} · ${run.projection} · ${range}`
   if (run.counts) {
     el.counts.append(
       chip('added', run.counts.added, 'added'),
@@ -323,10 +327,42 @@ function drawWorkspaces() {
   )
   if (chosen?.projections.includes(keep)) el.projection.value = keep
   el.renderRow.hidden = !chosen?.projections.length
+  el.againstRow.hidden = el.renderRow.hidden
+  if (!el.againstRow.hidden) void drawAgainst(chosen).catch(fail)
   el.setupRow.hidden = !el.renderRow.hidden
   el.setupGo.hidden = !chosen
   el.setupHint.textContent = chosen ? 'No projections adopted in this workspace yet.' : 'Pick a workspace on this machine to render.'
   if (!current) note(el.pageNote, 'No renders yet', firstStep())
+}
+
+// What the render is compared with. '' is the branch point; OTHER shows the box for typing a ref.
+const OTHER = '?'
+let againstFor = null // the workspace the list was last drawn for
+async function drawAgainst(workspace) {
+  const answer = await orca.plugin.request('lens.refs', { path: workspace.path })
+  if (target()?.id !== workspace.id) return
+  const option = (value, text) => {
+    const made = node('option', '', text)
+    made.value = value
+    return made
+  }
+  const group = (label, list) => {
+    const made = node('optgroup')
+    made.label = label
+    made.append(...list.map((choice) => option(choice.ref, `${choice.name}${choice.date ? ` · ${choice.date}` : ''}`)))
+    return made
+  }
+  const keep = againstFor === workspace.id ? el.against.value : ''
+  againstFor = workspace.id
+  el.against.replaceChildren(
+    option('', answer.branchPoint ? `Branch point · ${answer.branchPoint}` : 'Branch point (none yet: previous commit)'),
+    ...(answer.previous ? [option('HEAD~1', `Previous commit · ${answer.previous}`)] : []),
+    ...(answer.branches.length ? [group('Branches', answer.branches)] : []),
+    ...(answer.tags.length ? [group('Tags', answer.tags)] : []),
+    option(OTHER, 'Other ref or SHA…')
+  )
+  el.against.value = [...el.against.options].some((made) => made.value === keep) ? keep : ''
+  el.againstRef.hidden = el.against.value !== OTHER
 }
 
 let setupFor = null // the workspace the setup sheet is open on
@@ -444,11 +480,21 @@ el.pageOpen.addEventListener('click', async () => {
 el.renderGo.addEventListener('click', async () => {
   const chosen = target()
   if (!chosen) return
-  const answer = await orca.plugin.request('lens.render', { projection: el.projection.value, path: chosen.path })
+  const against = el.against.value === OTHER ? el.againstRef.value.trim() : el.against.value
+  if (el.against.value === OTHER && !against) {
+    el.againstRef.focus()
+    return say('Type a ref or SHA to compare against.', true)
+  }
+  const answer = await orca.plugin.request('lens.render', { projection: el.projection.value, path: chosen.path, against })
   if (!answer.started) return say(answer.reason ?? 'Could not start.', true)
   el.renderGo.disabled = true
   el.dot.className = 'dot working'
 })
+el.against.addEventListener('change', () => {
+  el.againstRef.hidden = el.against.value !== OTHER
+  if (!el.againstRef.hidden) el.againstRef.focus()
+})
+el.againstRef.addEventListener('keydown', (event) => event.key === 'Enter' && el.renderGo.click())
 el.workspace.addEventListener('change', () => {
   picked = el.workspace.value || null
   closeSetup()
