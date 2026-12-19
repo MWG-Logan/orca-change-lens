@@ -1,0 +1,151 @@
+# Change Lens for Orca
+
+A plugin for the Orca desktop app. It shows what a branch changes in a codebase's *structure*, not its lines: which packages were added or upgraded, which public API appeared, which CI jobs moved.
+
+The renders come from GitHub Next's [Projections CLI](https://github.com/githubnext/projections), and the panel hosts its viewer live, so you can pan, zoom and click through the change without leaving Orca. Agents in Orca get the CLI too, as an MCP server.
+
+![The Change Lens panel showing a NuGet dependency graph with added, removed and upgraded packages](media/cover.png)
+
+The screenshots are of [MW-GC/EventManager](https://github.com/MW-GC/EventManager), a public repository.
+
+## What it shows
+
+A **projection** is one structural view of a repository that the CLI knows how to extract: its NuGet dependencies, a project's public API, its GitHub Actions jobs. A **render** is one projection compared between two commits.
+
+| Part | What is in it |
+| --- | --- |
+| Header | The render you are looking at, and how many entities it added, removed and changed. **Links** counts the relationships (graph edges) that changed alongside them. |
+| Explore | The Projections viewer itself. Its toolbar switches between a diff, side by side, an animation, and before/after; **Changes / All** hides or shows what did not change. Click anything for its details. |
+| Changes | Every changed entity as a list: changed first, then added, then removed. Each has its version move or signature and the project or file it belongs to. Type to filter. |
+| Status bar | The newest render's counts, such as `+204 −20 ~73`. |
+
+In Explore, drag the left edge of the details pane to resize it; double-click the edge to put it back. **Browser ↗** opens the render as a standalone page in your browser.
+
+![Explore on a public API projection: a table of declarations with the added ones in green](media/screenshot-api.png)
+
+## How it works
+
+The plugin has two parts:
+
+- A **worker** (a Node process that Orca starts) runs `projections` and `git`, keeps the renders on disk, and hands them to the panel in pieces.
+- A **panel** (an HTML frame) shows them. It has no network or file access; everything it shows comes from the worker.
+
+```mermaid
+flowchart LR
+  R["Your checkout"] --> C["projections compare --trust"]
+  C -->|"page, embeddable page, comparison JSON"| D["Renders folder"]
+  D --> W["Worker: src/worker.ts"]
+  W -->|"pieces of at most 1 MiB"| P["Panel: src/panel.js"]
+  P -->|"srcdoc frame"| V["The Projections viewer"]
+  W -->|"Browser ↗"| B["Your browser"]
+```
+
+**Render branch** compares `HEAD` with where the branch left the default branch (`git merge-base HEAD origin/HEAD`), or with the previous commit when those are the same.
+
+The viewer in the panel is the CLI's embeddable export (`--pr-artifact`), not its standalone page. Orca's panel frames refuse the `blob:` frames the standalone page uses; the embeddable one frames its renderer with `srcdoc`, which they allow.
+
+Only the newest render of each repository and projection is kept, and at most six of those. A render is about 10 MB. They live under `%LOCALAPPDATA%\change-lens\runs` on Windows and `~/.cache/change-lens/runs` elsewhere.
+
+## What you need
+
+| What | Version |
+| --- | --- |
+| Orca | 1.4.291 or newer (developed on 1.4.314) |
+| Projections CLI `projections` | 0.9.0 or newer, on your `PATH`. See its [install guide](https://github.com/githubnext/projections/blob/main/docs/agents/install.md) |
+| A local git checkout | With projections defined under `.github/projections` |
+
+To define projections in a repository, run `projections explore` in it and `projections adopt` the ones worth keeping.
+
+The plugin itself installs no packages.
+
+## Install
+
+**In Orca:** open **Settings → Plugins**, choose **Add plugin → From a Git URL…**, paste
+`https://github.com/MWG-Logan/orca-change-lens` into **Repository URL** and click **Install**.
+Orca shows what the plugin can access; click **Enable plugin** to turn it on.
+
+**From a terminal:**
+
+```sh
+orca plugin install MWG-Logan/orca-change-lens
+```
+
+It stops to show what the plugin can access and prints the command to approve it; run that.
+
+It asks for one thing: reading Orca's workspace list, to find the focused workspace's checkout. It also adds the `projections` MCP server to your agents.
+
+Open it from its panel in the right sidebar, or `orca plugin open mwg-logan.change-lens`. Then focus a local workspace, pick a projection at the bottom of the panel and choose **Render branch**.
+
+## Update
+
+When a new release is out, its row under **Settings → Plugins** says *update available*: click
+**Update** on it. From a terminal:
+
+```sh
+orca plugin update mwg-logan.change-lens
+```
+
+## What it can and cannot do to your repositories
+
+- **Render branch runs the repository's own code.** It calls `projections compare --trust`, which lets a projection's extractor restore and build the project at both commits. Only render repositories you would build.
+- **The plugin writes only to its renders folder.** It never edits, commits or pushes; its `git` calls are `merge-base` and `rev-parse`.
+- **The MCP server runs without `--trust`.** Agents can list, inspect and compare projections, but the CLI will not run repository code or write repository files for them.
+- **It runs as you.** Orca calls this kind of plugin a trusted worker: it is not sandboxed, and can read what you can read. It runs three programs: `projections`, `git`, and your system's file opener for **Browser ↗**. Read `src/worker.ts` before you approve it.
+- **It makes no network requests** of its own, and the embedded viewer's page forbids them.
+
+## Known limits
+
+- A workspace on a remote host can be viewed but not rendered.
+- The first render of a repository restores and builds both commits, so it can take several minutes. Later ones are mostly cached by the CLI and take seconds.
+- The `projections` MCP server only starts in an agent session whose folder is inside a git repository.
+- Orca blocks the viewer's background layout worker. It lays out on the main thread instead, so a very large graph takes a moment to appear.
+- The two sidebar fixes to the viewer (the wrapping title and the resizable details pane) hook class names from CLI 0.9.0. If a later CLI renames them, those stop applying and everything else carries on.
+- The base of a render is fixed; the panel has no picker for an arbitrary range. An agent or a terminal can render any checkout (see [Working on it](#working-on-it)).
+- On Windows, .NET projections need five standard variables named in the projection's `execution.environment`: `PROCESSOR_ARCHITECTURE`, `ProgramFiles`, `ProgramData`, `APPDATA`, `LOCALAPPDATA`. Without them the extractor fails with "An issue was encountered verifying workloads" or NuGet's "Value cannot be null (Parameter 'path1')". This is the CLI's environment allowlist, not the plugin.
+
+## What was tested
+
+On Windows 11 with Orca 1.4.314, Projections 0.9.0 and Node 22.22:
+
+- The tests and the typecheck.
+- Rendering through the worker, end to end: the NuGet dependencies of a .NET solution.
+- The panel in Orca: Explore drawing a dependency graph and a public API table, the details pane and its resizing, and the change list.
+- The worker refusing run ids that are not plain names, and clearing what an interrupted render left behind.
+
+Not tested yet:
+
+- macOS and Linux. **Browser ↗** uses `open` and `xdg-open` there, and neither has been run.
+- An agent session using the MCP server's tools. The server starts and answers its handshake.
+- Projections other than .NET ones.
+- A failed render leaving the previous one in place.
+
+## Working on it
+
+```sh
+orca plugin types .        # writes .orca/types, which the typecheck needs
+npm install                # typescript and Node's types, for the typecheck only
+npm run typecheck
+orca plugin test .
+```
+
+To run your working copy in Orca, `orca plugin dev load .` (it prints an approval command the first time). There is no build step; Orca transpiles the sources as it loads them.
+
+The worker's handlers can be called without the panel, which is also how an agent can drive it:
+
+```sh
+orca plugin dev request . lens.state
+orca plugin dev request . lens.render --data '{"projection":"nuget-dependencies","path":"C:/src/my-repo"}'
+orca plugin dev request . lens.show --data '{"runId":"<id>","tab":"list"}'
+```
+
+| File | What it does |
+| --- | --- |
+| `orca-plugin.json` | The manifest: the panel, the MCP server and the access it asks for |
+| `src/worker.ts` | Runs the CLI, keeps and trims the renders, answers the panel |
+| `src/changes.ts` | A comparison document to counts and list rows |
+| `src/protocol.ts` | What the panel and the worker say to each other |
+| `src/panel.html`, `panel.css`, `panel.js` | The panel, and the two fixes it injects into the viewer |
+
+## License
+
+MIT. See [LICENSE](LICENSE).

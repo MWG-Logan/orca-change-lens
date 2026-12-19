@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Change Lens</title>
+    <link rel="stylesheet" href="./panel.css" />
+  </head>
+  <body>
+    <header>
+      <div class="picker">
+        <label class="sr" for="run">Render</label>
+        <select id="run"></select>
+      </div>
+      <div class="summary">
+        <div id="counts" class="counts" aria-live="polite"></div>
+        <div id="meta" class="meta"></div>
+      </div>
+    </header>
+
+    <nav class="bar">
+      <div class="tabs" role="tablist" aria-label="View">
+        <button id="tab-page" role="tab" aria-selected="true" aria-controls="view-page">Explore</button>
+        <button id="tab-list" role="tab" aria-selected="false" aria-controls="view-list">
+          Changes <span id="list-count" class="badge" hidden></span>
+        </button>
+      </div>
+      <div class="actions">
+        <button id="page-open" class="ghost" title="Open the standalone page in your browser" hidden>
+          Browser ↗
+        </button>
+      </div>
+    </nav>
+
+    <main>
+      <section id="view-page" role="tabpanel" aria-labelledby="tab-page">
+        <iframe id="embed" title="Interactive projection" sandbox="allow-scripts" hidden></iframe>
+        <div id="page-note" class="empty">
+          <div class="empty-title"></div>
+          <div class="empty-text"></div>
+          <div class="progress" hidden><i></i></div>
+        </div>
+      </section>
+
+      <section id="view-list" role="tabpanel" aria-labelledby="tab-list" hidden>
+        <div class="filters">
+          <label class="sr" for="filter">Filter changes</label>
+          <input id="filter" type="search" placeholder="Filter by name, kind or project" />
+        </div>
+        <div id="list" class="list"></div>
+      </section>
+    </main>
+
+    <footer>
+      <div id="render" class="render" hidden>
+        <label class="sr" for="projection">Projection</label>
+        <select id="projection"></select>
+        <button id="render-go" class="primary" title="Runs the repository's own build code">
+          Render branch
+        </button>
+      </div>
+      <div class="status">
+        <span id="dot" class="dot"></span>
+        <span id="cli" class="cli"></span>
+        <span id="busy" class="busy" aria-live="polite"></span>
+      </div>
+    </footer>
+
+    <script src="./panel.js"></script>
+  </body>
+</html>

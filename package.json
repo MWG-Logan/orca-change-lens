@@ -1,0 +1,17 @@
+{
+  "name": "change-lens",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Development tools only: the plugin itself needs no packages.",
+  "type": "module",
+  "scripts": {
+    "types": "orca plugin types .",
+    "typecheck": "tsc --noEmit",
+    "test": "orca plugin test ."
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.0.2"
+  }
+}

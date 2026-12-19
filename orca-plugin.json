@@ -1,0 +1,79 @@
+{
+  "manifestVersion": 2,
+  "id": "change-lens",
+  "name": "Change Lens",
+  "version": "0.1.0",
+  "description": "See what a branch changes in a codebase's structure, not its lines: its dependencies, public API, CI jobs and more, as an interactive diff and a change list. Rendered by GitHub Next's Projections CLI, which the plugin also gives your agents as an MCP server.",
+  "license": "MIT",
+  "cover": {
+    "path": "media/cover.png",
+    "alt": "The Change Lens panel showing a NuGet dependency graph with added, removed and upgraded packages, beside the status bar item counting them"
+  },
+  "screenshots": [
+    {
+      "path": "media/screenshot-explore.png",
+      "caption": "Explore: the Projections viewer, live in the panel. Pan, zoom, switch diff modes, click anything for details.",
+      "alt": "A dependency graph of a .NET solution with packages outlined green for added, red for removed and amber for upgraded"
+    },
+    {
+      "path": "media/screenshot-api.png",
+      "caption": "The same view on a public API projection: every declaration a branch adds, removes or changes.",
+      "alt": "A table of public API declarations with the added ones highlighted in green"
+    },
+    {
+      "path": "media/screenshot-changes.png",
+      "caption": "Changes: every changed entity as a filterable list, with version moves and the project it belongs to.",
+      "alt": "A list of changed NuGet packages, each with its old and new version and its project"
+    }
+  ],
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "change-lens",
+        "title": "Change Lens",
+        "icon": {
+          "path": "M 3.5 10.5 C 3.5 6.63 6.63 3.5 10.5 3.5 C 14.37 3.5 17.5 6.63 17.5 10.5 C 17.5 14.37 14.37 17.5 10.5 17.5 C 6.63 17.5 3.5 14.37 3.5 10.5 Z M 15.6 15.6 L 21 21 M 10.5 6.9 L 14.1 13.2 H 6.9 Z",
+          "mode": "stroke"
+        },
+        "entry": "src/panel.html",
+        "ui": "html",
+        "whenHidden": "close"
+      }
+    ],
+    "commands": [
+      {
+        "id": "changeLens.refresh",
+        "title": "Change Lens: Refresh"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "projections",
+        "command": "projections",
+        "args": [
+          "mcp"
+        ]
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "summary",
+        "text": "Change Lens",
+        "icon": "layers",
+        "tooltip": "Change Lens: latest structural change",
+        "command": "changeLens.refresh"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    }
+  ]
+}

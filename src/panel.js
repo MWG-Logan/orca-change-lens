@@ -1,0 +1,348 @@
+window.addEventListener('error', (event) => {
+  const busy = document.getElementById('busy')
+  busy.className = 'busy error'
+  busy.textContent = 'Script error: ' + event.message
+})
+window.addEventListener('unhandledrejection', (event) => {
+  const busy = document.getElementById('busy')
+  busy.className = 'busy error'
+  busy.textContent = 'Error: ' + (event.reason?.message ?? event.reason)
+})
+;(() => {
+// Change Lens panel. Two views of one render: the CLI's own interactive page (Explore) and
+// the changed entities as a list (Changes). Everything
+// arrives through orca.plugin.request; the frame has no network or file access of its own.
+const $ = (id) => document.getElementById(id)
+const el = {
+  run: $('run'),
+  meta: $('meta'),
+  counts: $('counts'),
+  tabs: { page: $('tab-page'), list: $('tab-list') },
+  views: { page: $('view-page'), list: $('view-list') },
+  embed: $('embed'),
+  pageNote: $('page-note'),
+  pageOpen: $('page-open'),
+  listCount: $('list-count'),
+  filter: $('filter'),
+  list: $('list'),
+  dot: $('dot'),
+  cli: $('cli'),
+  render: $('render'),
+  projection: $('projection'),
+  renderGo: $('render-go'),
+  busy: $('busy')
+}
+const TABS = ['page', 'list']
+const SIGN = { added: '+', removed: '−', modified: '~' }
+const HEADING = { modified: 'Changed', added: 'Added', removed: 'Removed' }
+
+let state = null
+let current = null // the selected RunSummary
+let tab = 'page'
+let generation = 0 // bumps on every run switch, so stale loads stop
+// Explore: the embeddable page is a few MB, so keep the last couple rather than refetching.
+const embeds = new Map()
+// The CLI's page assumes a wide window, so a few things are adjusted for a sidebar. Its details
+// header squeezes the title and the id onto one line and truncates both: let the title wrap
+// onto a line of its own. Its docked details pane has a fixed width: take the width from a
+// variable that the script below sets while its left edge is dragged.
+const EMBED_STYLE = `
+.ph-detail-panel-header h3{flex-wrap:wrap;row-gap:0;padding-block:4px}
+.ph-detail-panel-header h3>span:first-child{flex:1 0 100%;white-space:normal;overflow-wrap:anywhere}
+@media (min-width:40rem){
+.pi-docked-details{width:var(--cl-details,20rem)!important;max-width:calc(100% - 10rem)}
+html.cl-edge .pi-docked-details{border-left-color:var(--pj-ring,#58a6ff);box-shadow:-1px 0 0 var(--pj-ring,#58a6ff)}
+html.cl-edge,html.cl-edge *{cursor:col-resize!important}
+html.cl-drag{user-select:none}}`
+// Runs inside the embedded page. The pane is re-created on every selection, so nothing is
+// attached to it: the document watches for a press on the pane's left edge instead. Capturing
+// the pointer keeps the drag alive while it passes over the renderer's own frame.
+function embedResize() {
+  const root = document.documentElement
+  const GRIP = 6
+  let pane = null
+  const paneAt = (event) => {
+    const found = document.querySelector('.pi-docked-details')
+    if (!found || !matchMedia('(min-width:40rem)').matches) return null
+    const left = found.getBoundingClientRect().left
+    return event.clientX >= left - 1 && event.clientX <= left + GRIP ? found : null
+  }
+  document.addEventListener('pointermove', (event) => {
+    if (!pane) return root.classList.toggle('cl-edge', Boolean(paneAt(event)))
+    const box = pane.getBoundingClientRect()
+    const width = Math.max(200, Math.min(box.right - event.clientX, root.clientWidth - 160))
+    root.style.setProperty('--cl-details', width + 'px')
+  })
+  document.addEventListener('pointerdown', (event) => {
+    const found = event.button === 0 ? paneAt(event) : null
+    if (!found) return
+    event.preventDefault()
+    pane = found
+    pane.setPointerCapture(event.pointerId)
+    root.classList.add('cl-drag', 'cl-edge')
+  }, true)
+  const stop = () => {
+    pane = null
+    root.classList.remove('cl-drag')
+  }
+  document.addEventListener('pointerup', stop)
+  document.addEventListener('pointercancel', stop)
+  document.addEventListener('dblclick', (event) => {
+    if (paneAt(event)) root.style.removeProperty('--cl-details')
+  })
+  document.addEventListener('pointerleave', () => pane || root.classList.remove('cl-edge'))
+}
+const EMBED_HEAD = `<style>${EMBED_STYLE}</style><script>(${embedResize})()</` + `script></head>`
+// Changes
+const changes = new Map()
+
+function node(tag, className, text) {
+  const made = document.createElement(tag)
+  if (className) made.className = className
+  if (text !== undefined) made.textContent = text
+  return made
+}
+
+function note(target, title, text, progress) {
+  target.hidden = false
+  target.querySelector('.empty-title').textContent = title ?? ''
+  target.querySelector('.empty-text').textContent = text ?? ''
+  const bar = target.querySelector('.progress')
+  if (bar) {
+    bar.hidden = progress === undefined
+    if (progress !== undefined) bar.firstElementChild.style.width = `${Math.round(progress * 100)}%`
+  }
+}
+
+function say(message, error) {
+  el.busy.className = error ? 'busy error' : 'busy'
+  el.busy.textContent = message ?? ''
+}
+const fail = (error) => say(`Error: ${error?.message ?? error}`, true)
+
+// ---- Explore -------------------------------------------------------------------------------
+
+async function showPage(run) {
+  el.pageOpen.hidden = !run.pageSize
+  if (!run.embedSize) {
+    el.embed.hidden = true
+    embedShown = null
+    note(
+      el.pageNote,
+      'No interactive view for this render',
+      run.pageSize
+        ? 'It was made before the embeddable export. Render it again, or open the standalone page in your browser.'
+        : 'Render it again to get one.'
+    )
+    return
+  }
+  if (embedShown === run.id) return
+  const mine = generation
+  let html = embeds.get(run.id)
+  if (html === undefined) {
+    el.embed.hidden = true
+    html = ''
+    for (;;) {
+      note(el.pageNote, 'Loading the interactive view', '', html.length / run.embedSize)
+      const answer = await orca.plugin.request('lens.page', { runId: run.id, offset: html.length, kind: 'embed' })
+      if (mine !== generation) return
+      html += answer.chunk
+      if (answer.done || !answer.chunk.length) break
+    }
+    embeds.set(run.id, html)
+    if (embeds.size > 2) embeds.delete(embeds.keys().next().value)
+  }
+  // Orca's panel frame refuses blob: frames, which the CLI's standalone page uses. Its
+  // embeddable export frames the renderer with srcdoc instead, so that one can live here.
+  el.embed.srcdoc = html.replace('</head>', () => EMBED_HEAD)
+  el.embed.hidden = false
+  el.pageNote.hidden = true
+  embedShown = run.id
+}
+
+// ---- Changes -------------------------------------------------------------------------------
+
+function drawList(run) {
+  const data = changes.get(run.id)
+  if (!data) return
+  const query = el.filter.value.trim().toLowerCase()
+  const items = query
+    ? data.items.filter((item) => `${item.label} ${item.kind} ${item.where} ${item.detail}`.toLowerCase().includes(query))
+    : data.items
+  const rows = []
+  let group = null
+  for (const item of items) {
+    if (item.status !== group) {
+      group = item.status
+      const heading = node('div', `group ${group}`)
+      heading.append(node('span', '', HEADING[group]), node('span', '', String(items.filter((other) => other.status === group).length)))
+      rows.push(heading)
+    }
+    const row = node('div', `row ${item.status}`)
+    const name = node('div', 'name')
+    name.append(node('span', 'label', item.label), node('span', 'kind', item.kind))
+    row.append(node('span', 'sign', SIGN[item.status]), name)
+    if (item.detail) row.append(node('div', 'detail', item.detail))
+    if (item.where) row.append(node('div', 'where', item.where))
+    row.title = [item.label, item.detail, item.where].filter(Boolean).join('\n')
+    rows.push(row)
+  }
+  if (!items.length)
+    rows.push(node('div', 'more', data.items.length ? 'Nothing matches the filter.' : 'No entities changed in this range.'))
+  else if (!query && data.total > data.items.length)
+    rows.push(node('div', 'more', `Showing ${data.items.length} of ${data.total}. Explore has the rest.`))
+  el.list.replaceChildren(...rows)
+}
+
+async function showList(run) {
+  if (!changes.has(run.id)) {
+    const mine = generation
+    el.list.replaceChildren(node('div', 'more', 'Loading changes…'))
+    const answer = await orca.plugin.request('lens.changes', { runId: run.id })
+    changes.set(run.id, answer)
+    if (mine !== generation) return
+  }
+  drawList(run)
+}
+
+// ---- Shell ---------------------------------------------------------------------------------
+
+function showTab(which) {
+  tab = TABS.includes(which) ? which : 'page'
+  for (const name of TABS) {
+    el.tabs[name].setAttribute('aria-selected', String(name === tab))
+    el.tabs[name].tabIndex = name === tab ? 0 : -1
+    el.views[name].hidden = name !== tab
+  }
+  if (!current) return
+  void (tab === 'page' ? showPage : showList)(current).catch(fail)
+}
+
+function chip(kind, value, word) {
+  const made = node('span', `chip ${kind}${value ? '' : ' zero'}`)
+  made.append(`${SIGN[kind] ?? ''}${value}`, node('small', '', word))
+  made.title = `${value} ${word}`
+  return made
+}
+
+function select(run) {
+  generation++
+  current = run
+  embedShown = null
+  el.embed.hidden = true
+  el.embed.removeAttribute('srcdoc')
+  el.filter.value = ''
+  el.counts.replaceChildren()
+  el.list.replaceChildren()
+  el.listCount.hidden = true
+  el.meta.textContent = ''
+  if (!run) {
+    el.pageOpen.hidden = true
+    showTab('page')
+    note(el.pageNote, 'No renders yet', firstStep())
+    return
+  }
+  el.meta.textContent = `${run.repo} · ${run.base}..${run.head}`
+  el.meta.title = `${run.repo} · ${run.projection} · ${run.base}..${run.head}`
+  if (run.counts) {
+    el.counts.append(
+      chip('added', run.counts.added, 'added'),
+      chip('removed', run.counts.removed, 'removed'),
+      chip('modified', run.counts.modified, 'changed')
+    )
+    if (run.counts.links) el.counts.append(chip('links', run.counts.links, 'links'))
+    const entities = run.counts.added + run.counts.removed + run.counts.modified
+    el.listCount.hidden = false
+    el.listCount.textContent = String(entities)
+  }
+  showTab(run.embedSize ? 'page' : 'list')
+}
+
+/** What stands between this person and a first render. */
+function firstStep() {
+  if (!state?.cli.ok) return `${state?.cli.error ?? 'The projections CLI is not available.'} Install it from github.com/githubnext/projections.`
+  if (!state.workspace?.path) return 'Live renders need a workspace on this machine. Focus a local one.'
+  if (!state.projections.length)
+    return 'This workspace defines no projections yet. Run "projections explore" in it, adopt the ones worth keeping, and come back.'
+  return 'Pick a projection below and choose Render branch.'
+}
+
+async function refresh(preferId) {
+  state = await orca.plugin.request('lens.state')
+  const keep = preferId ?? current?.id
+  el.run.replaceChildren(
+    ...state.runs.map((run) => {
+      const option = node('option', '', run.title)
+      option.value = run.id
+      return option
+    })
+  )
+  el.run.disabled = !state.runs.length
+  const next = state.runs.find((run) => run.id === keep) ?? state.runs[0] ?? null
+  if (next) el.run.value = next.id
+  if (next?.id !== current?.id || !current || preferId) select(next)
+
+  const where = state.workspace
+    ? ` · ${state.workspace.name}${state.workspace.branch ? ` (${state.workspace.branch})` : ''}`
+    : ''
+  el.cli.className = state.cli.ok ? 'cli' : 'cli bad'
+  el.cli.textContent = state.cli.ok ? `projections ${state.cli.version}${where}` : `Live renders are off: ${state.cli.error}`
+  el.dot.className = `dot ${state.busy ? 'working' : state.cli.ok ? 'ok' : 'bad'}`
+  el.render.hidden = !(state.cli.ok && state.projections.length)
+  el.renderGo.disabled = Boolean(state.busy)
+  el.projection.replaceChildren(
+    ...state.projections.map((id) => {
+      const option = node('option', '', id)
+      option.value = id
+      return option
+    })
+  )
+  if (state.busy) say(state.busy)
+  else if (state.lastError) say(`Last render failed: ${state.lastError}`, true)
+}
+
+el.run.addEventListener('change', () => select(state.runs.find((run) => run.id === el.run.value) ?? null))
+for (const name of TABS) el.tabs[name].addEventListener('click', () => showTab(name))
+$('tab-page').parentElement.addEventListener('keydown', (event) => {
+  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+  const step = event.key === 'ArrowRight' ? 1 : TABS.length - 1
+  showTab(TABS[(TABS.indexOf(tab) + step) % TABS.length])
+  el.tabs[tab].focus()
+})
+el.filter.addEventListener('input', () => current && drawList(current))
+el.pageOpen.addEventListener('click', async () => {
+  if (!current) return
+  const answer = await orca.plugin.request('lens.open', { runId: current.id })
+  say(answer.opened ? 'Opened in your browser.' : 'Could not open the page.', !answer.opened)
+})
+el.renderGo.addEventListener('click', async () => {
+  const answer = await orca.plugin.request('lens.render', { projection: el.projection.value })
+  if (!answer.started) return say(answer.reason ?? 'Could not start.', true)
+  el.renderGo.disabled = true
+  el.dot.className = 'dot working'
+})
+
+orca.plugin.on('lens.progress', ({ message }) => {
+  if (message !== null) return say(message, message.startsWith('Failed'))
+  el.renderGo.disabled = false
+  el.dot.className = `dot ${state?.cli.ok ? 'ok' : 'bad'}`
+})
+orca.plugin.on('lens.changed', ({ runId }) => {
+  if (runId) {
+    embeds.delete(runId)
+    changes.delete(runId)
+    say('')
+  }
+  void refresh(runId ?? undefined).catch(fail)
+})
+orca.plugin.on('lens.show', ({ runId, tab: wanted }) => {
+  const run = state?.runs.find((candidate) => candidate.id === runId)
+  if (!run) return
+  el.run.value = run.id
+  if (run.id !== current?.id) select(run)
+  showTab(wanted)
+})
+orca.on('workspace.changed', () => void refresh().catch(fail))
+
+void refresh().catch(fail)
+})()
