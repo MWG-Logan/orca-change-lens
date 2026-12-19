@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "change-lens",
   "name": "Change Lens",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "See what a branch changes in a codebase's structure, not its lines: its dependencies, public API, CI jobs and more, as an interactive diff and a change list. Rendered by GitHub Next's Projections CLI, which the plugin also gives your agents as an MCP server.",
   "license": "MIT",
   "cover": {
@@ -24,6 +24,11 @@
       "path": "media/screenshot-changes.png",
       "caption": "Changes: every changed entity as a filterable list, with version moves and the project it belongs to.",
       "alt": "A list of changed NuGet packages, each with its old and new version and its project"
+    },
+    {
+      "path": "media/screenshot-setup.png",
+      "caption": "Set up: the projections the CLI proposes for a workspace. Tick the ones to adopt; nothing runs until you render.",
+      "alt": "A checklist of proposed projections for a repository, with a Select all box and an Adopt button"
     }
   ],
   "engines": {

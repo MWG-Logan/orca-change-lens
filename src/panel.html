@@ -8,9 +8,20 @@
   </head>
   <body>
     <header>
-      <div class="picker">
-        <label class="sr" for="run">Render</label>
-        <select id="run"></select>
+      <div id="render" class="render" hidden>
+        <div class="row ends">
+          <label class="sr" for="workspace">Workspace</label>
+          <select id="workspace" title="The checkout that is rendered"></select>
+          <label class="hint against" for="against">vs</label>
+          <select id="against" title="What its branch is compared with"></select>
+          <input id="against-ref" type="text" placeholder="ref or SHA, then Enter" aria-label="Ref or SHA to compare against" spellcheck="false" autocomplete="off" hidden />
+        </div>
+        <div class="row">
+          <label class="sr" for="projection">Projection</label>
+          <select id="projection" class="lead"></select>
+          <button id="setup-go" class="ghost" title="Choose which projections this workspace has">Set up</button>
+          <button id="render-go" class="icon" aria-label="Render again" title="Render again. Runs the repository's own build.">↻</button>
+        </div>
       </div>
       <div class="summary">
         <div id="counts" class="counts" aria-live="polite"></div>
@@ -49,16 +60,26 @@
         </div>
         <div id="list" class="list"></div>
       </section>
+
+      <section id="view-setup" class="setup" hidden>
+        <div class="setup-head">
+          <div id="setup-title" class="empty-title"></div>
+          <div class="setup-text">
+            Adopting writes one definition file per projection into
+            <code>.github/projections</code> in this checkout, for you to commit. Nothing is built
+            or run until you render.
+          </div>
+        </div>
+        <div id="setup-list" class="list"></div>
+        <div class="setup-foot">
+          <label class="all"><input id="setup-all" type="checkbox" disabled /> <span id="setup-all-text">Select all</span></label>
+          <button id="setup-cancel">Cancel</button>
+          <button id="setup-adopt" class="primary" disabled>Adopt</button>
+        </div>
+      </section>
     </main>
 
     <footer>
-      <div id="render" class="render" hidden>
-        <label class="sr" for="projection">Projection</label>
-        <select id="projection"></select>
-        <button id="render-go" class="primary" title="Runs the repository's own build code">
-          Render branch
-        </button>
-      </div>
       <div class="status">
         <span id="dot" class="dot"></span>
         <span id="cli" class="cli"></span>

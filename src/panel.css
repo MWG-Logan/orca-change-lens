@@ -40,6 +40,7 @@ body {
 /* Controls */
 select,
 button,
+input[type='text'],
 input[type='search'] {
   font: inherit;
   color: var(--orca-foreground);
@@ -90,11 +91,20 @@ header {
   display: grid;
   gap: 8px;
 }
-.picker select {
-  width: 100%;
+select.lead {
   font-weight: 600;
   font-size: 13px;
   padding: 6px 8px;
+}
+button.icon {
+  font-size: 14px;
+  line-height: 1;
+  padding: 6px 9px;
+}
+button.icon.stale {
+  color: var(--orca-primary-foreground);
+  background: var(--orca-primary);
+  border-color: transparent;
 }
 .summary {
   display: flex;
@@ -338,11 +348,112 @@ footer {
   gap: 6px;
 }
 .render {
-  display: flex;
+  display: grid;
   gap: 6px;
 }
-.render select {
+.row.ends {
+  flex-wrap: wrap;
+}
+.row.ends input[type='text'] {
+  flex: 1 0 100%;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.row select,
+.row .hint,
+.row input[type='text'] {
   flex: 1;
+  min-width: 0;
+}
+.row .hint.against {
+  flex: none;
+}
+.row input[type='text'] {
+  font-family: var(--orca-font-mono, ui-monospace, monospace);
+}
+.hint {
+  color: var(--orca-muted-foreground);
+}
+
+/* Setup: covers the views while it is open */
+main > section.setup {
+  z-index: 2;
+  background: var(--orca-background);
+}
+.setup-head {
+  padding: 12px 10px 10px;
+  display: grid;
+  gap: 4px;
+  border-bottom: 1px solid var(--orca-border);
+}
+.setup-text {
+  color: var(--orca-muted-foreground);
+}
+code {
+  font-family: var(--orca-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+}
+.candidate {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  gap: 0 8px;
+  padding: 7px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--orca-border) 55%, transparent);
+  cursor: pointer;
+}
+.candidate:hover {
+  background: var(--orca-muted);
+}
+.candidate.done {
+  cursor: default;
+  opacity: 0.6;
+}
+.candidate input {
+  margin: 2px 0 0;
+  accent-color: var(--orca-primary);
+}
+.candidate .name {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-weight: 600;
+}
+.candidate .sub {
+  grid-column: 2;
+  color: var(--orca-muted-foreground);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.tag {
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--tone, var(--orca-muted-foreground));
+  background: color-mix(in srgb, var(--tone, var(--orca-muted-foreground)) 14%, transparent);
+}
+.setup-foot .all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: auto;
+  cursor: pointer;
+}
+.setup-foot .all input {
+  margin: 0;
+  accent-color: var(--orca-primary);
+}
+.setup-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--orca-border);
 }
 .status {
   display: flex;

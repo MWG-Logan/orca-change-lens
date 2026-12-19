@@ -22,6 +22,10 @@ export type RunSummary = {
   projection: string
   base: string
   head: string
+  /** The ref the base was picked by, such as `v1.2.0`; null when it is the branch point. */
+  against: string | null
+  /** The checkout it was rendered from; null for renders made before this was recorded. */
+  path: string | null
   /** `seeded` renders were generated ahead of time; `live` ones by the Render button. */
   source: 'seeded' | 'live'
   createdAt: string
@@ -32,10 +36,41 @@ export type RunSummary = {
   embedSize: number
 }
 
-export type LensState = {
-  workspace: { id: string | null; name: string; branch: string; path: string | null } | null
-  /** Projection ids the focused workspace's checkout defines. */
+/** A workspace on this machine that is a git checkout, so the CLI can run in it. */
+export type LocalWorkspace = {
+  id: string
+  name: string
+  project: string | null
+  branch: string | null
+  path: string
+  /** Projection ids its checkout defines; empty means it is not set up. */
   projections: string[]
+  /** How each of them draws, by id; null when its definition does not say. */
+  displays: Record<string, 'graph' | 'table' | 'map' | null>
+}
+
+/** A branch or tag a render can be compared against. */
+export type RefChoice = {
+  /** The full name, such as `refs/tags/v1.2.0`. */
+  ref: string
+  name: string
+  date: string
+}
+
+/** A projection the CLI proposes for a checkout. */
+export type Candidate = {
+  id: string
+  title: string
+  description: string
+  /** Rendering it runs the repository's own build. */
+  requiresTrust: boolean
+  adopted: boolean
+}
+
+export type LensState = {
+  /** The workspace focused in Orca; `local` is false when it is on another host or not a checkout. */
+  focused: { id: string | null; name: string; local: boolean } | null
+  workspaces: LocalWorkspace[]
   cli: { ok: boolean; version?: string; error?: string }
   runs: RunSummary[]
   busy: string | null
@@ -58,8 +93,26 @@ declare module 'orca' {
       input: { runId: string; offset: number; kind?: 'page' | 'embed' }
       output: { size: number; offset: number; chunk: string; done: boolean }
     }
-    /** Renders the focused workspace's branch against its base. Runs repository code. */
-    'lens.render': { input: { projection: string; path?: string }; output: { started: boolean; reason?: string } }
+    /** Renders a checkout's branch: the focused workspace's unless `path` names another.
+     *  It is compared with `against`, any ref or SHA, or with where the branch left the
+     *  default branch when that is left out. Runs repository code. */
+    'lens.render': {
+      input: { projection: string; path?: string; against?: string }
+      output: { started: boolean; reason?: string }
+    }
+    /** What a local workspace's branch can be compared against. `head`, `branchPoint` and
+     *  `previous` are short SHAs; `branchPoint` is null when the branch has not left the default one. */
+    'lens.refs': {
+      input: { path: string }
+      output: { head: string; branchPoint: string | null; previous: string | null; branches: RefChoice[]; tags: RefChoice[] }
+    }
+    /** Opens the setup sheet for a local workspace in every open panel. */
+    'lens.setup': { input: { path: string }; output: { shown: boolean } }
+    /** The projections the CLI proposes for a local workspace. Runs no repository code. */
+    'lens.candidates': { input: { path: string }; output: { candidates: Candidate[] } }
+    /** Writes definitions for these candidates into the workspace's .github/projections.
+     *  `patched` are the ones given the Windows .NET variables. Runs no repository code. */
+    'lens.adopt': { input: { path: string; ids: string[] }; output: { adopted: string[]; patched: string[] } }
     /** Opens the run's self-contained interactive page in the default browser. */
     'lens.open': { input: { runId: string }; output: { opened: boolean } }
     /** Switches every open panel to a run and tab. */
@@ -70,6 +123,7 @@ declare module 'orca' {
   interface PluginPanelEvents {
     'lens.show': { runId: string; tab: LensTab }
     'lens.changed': { runId: string | null }
+    'lens.setup': { workspaceId: string }
     'lens.progress': { message: string | null }
   }
 }
