@@ -46,7 +46,7 @@ flowchart LR
 
 **Set up** lists candidates with `projections explore --list` and adopts them with `projections adopt --bookmarks 0`. Neither runs the repository's code; the first build happens when you render.
 
-A render compares `HEAD` with the comparison chosen after **vs**. The default, **Branch point**, is where the branch left the default branch (`git merge-base HEAD origin/HEAD`), or the previous commit when those are the same. The other choices are the previous commit, one of the newest eight branches or six tags, or any ref or SHA you type.
+A render compares `HEAD` with the comparison chosen after **vs**. The default, **Branch point**, is where the branch left the default branch (`git merge-base HEAD origin/HEAD`), or the previous commit when those are the same. The other choices are the previous commit, one of the newest eight branches or six tags, or any ref or SHA you type. A projection added on the branch has no definition at the older commit, so the render then applies the head commit's definition to both sides (`--definition head`).
 
 The viewer in the panel is the CLI's embeddable export (`--pr-artifact`), not its standalone page. Orca's panel frames refuse the `blob:` frames the standalone page uses; the embeddable one frames its renderer with `srcdoc`, which they allow.
 
@@ -92,7 +92,7 @@ orca plugin update mwg-logan.change-lens
 ## What it can and cannot do to your repositories
 
 - **Rendering runs the repository's own code.** Picking a projection or a comparison that has no render yet starts one, and so does **↻**; switching workspace or opening the panel never does. A render calls `projections compare --trust`, which lets a projection's extractor restore and build the project at both commits. Only render repositories you would build.
-- **Adopt writes to your checkout, and nothing else does.** It adds one `projection.json` per projection under `.github/projections`, as new uncommitted files, only in a workspace Orca lists and only when you press it. The plugin never commits or pushes; its `git` calls are `merge-base`, `rev-parse` and `for-each-ref`. Everything else it writes goes in its renders folder.
+- **Adopt writes to your checkout, and nothing else does.** It adds one `projection.json` per projection under `.github/projections`, as new uncommitted files, only in a workspace Orca lists and only when you press it. The plugin never commits or pushes; its `git` calls are `merge-base`, `rev-parse`, `for-each-ref` and `cat-file`. Everything else it writes goes in its renders folder.
 - **On Windows, Adopt also edits what the CLI wrote for .NET projections.** It adds five standard variable names to the definition's `execution.environment`: `PROCESSOR_ARCHITECTURE`, `ProgramFiles`, `ProgramData`, `APPDATA`, `LOCALAPPDATA`. The CLI passes an extractor only the variables its definition names, and without these `dotnet` fails "verifying workloads" and NuGet with "Value cannot be null (Parameter 'path1')". The names are harmless on other systems, where they are simply unset.
 - **The MCP server runs without `--trust`.** Agents can list, inspect and compare projections, but the CLI will not run repository code or write repository files for them.
 - **It runs as you.** Orca calls this kind of plugin a trusted worker: it is not sandboxed, and can read what you can read. It runs three programs: `projections`, `git`, and your system's file opener for **Browser ↗**. Read `src/worker.ts` before you approve it.
