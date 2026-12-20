@@ -14,8 +14,8 @@ A **projection** is one structural view of a repository that the CLI knows how t
 
 | Part | What is in it |
 | --- | --- |
-| Top two rows | What you are looking at: a workspace, **vs** what its branch is compared with, and a projection. Changing the projection or the comparison shows that render, and makes it first when there is none. The projection list says how each one draws, a graph or a table; that comes from the projection, not from a setting. **↻** renders again, and lights up when the branch has moved on since. |
-| Counts | How many entities the render added, removed and changed. **Links** counts the relationships (graph edges) that changed alongside them. |
+| Top row | What you are looking at: a projection, then a workspace, **vs** what its branch is compared with. In a narrow panel the row wraps. Changing the projection or the comparison shows that render, and makes it first when there is none. The projection list says how each one draws, a graph or a table; that comes from the projection, not from a setting. **↻** renders again, and lights up when the branch has moved on since. |
+| Counts | Beside the Explore and Changes tabs, with the repository and commit range of the render on the right: how many entities the render added, removed and changed. **Links** counts the relationships (graph edges) that changed alongside them. |
 | Explore | The Projections viewer itself. Its toolbar switches between a diff, side by side, an animation, and before/after; **Changes / All** hides or shows what did not change. Click anything for its details. |
 | Changes | Every changed entity as a list: changed first, then added, then removed. Each has its version move or signature and the project or file it belongs to. Type to filter. |
 | Comparison (after **vs**) | Where the branch left the default branch, the previous commit, a recent branch or tag, or a ref you type. |

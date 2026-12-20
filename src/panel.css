@@ -87,31 +87,38 @@ button:disabled {
 
 /* Header */
 header {
-  padding: 10px 10px 8px;
-  display: grid;
-  gap: 8px;
+  padding: 8px 10px 6px;
 }
-select.lead {
+/* One line: what is drawn, then where from and against what. It wraps in a narrow panel. */
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.controls select {
+  flex: 1 1 120px;
+}
+.controls select.lead {
+  flex: 2 1 180px;
   font-weight: 600;
-  font-size: 13px;
-  padding: 6px 8px;
+}
+.controls input[type='text'] {
+  flex: 1 1 140px;
+  font-family: var(--orca-font-mono, ui-monospace, monospace);
+}
+.hint {
+  color: var(--orca-muted-foreground);
 }
 button.icon {
   font-size: 14px;
   line-height: 1;
-  padding: 6px 9px;
+  padding: 5px 8px;
 }
 button.icon.stale {
   color: var(--orca-primary-foreground);
   background: var(--orca-primary);
   border-color: transparent;
-}
-.summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 10px;
-  flex-wrap: wrap;
 }
 .counts {
   display: flex;
@@ -154,15 +161,28 @@ button.icon.stale {
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  flex: 1;
+  text-align: right;
 }
 
-/* View switch */
+/* View switch, with the render on screen summed up beside it */
 .bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 10px 8px;
+  gap: 6px 8px;
+  padding: 0 10px 6px;
+}
+/* The range and its page stay together when the line wraps. */
+.shown {
+  flex: 1 1 200px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.bar .ghost {
+  padding: 4px 6px;
 }
 .tabs {
   display: inline-flex;
@@ -195,12 +215,6 @@ button.icon.stale {
   color: var(--orca-accent-foreground);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
-}
-
-.actions {
-  display: flex;
-  gap: 2px;
-  min-width: 0;
 }
 /* Views */
 main {
@@ -347,37 +361,6 @@ footer {
   display: grid;
   gap: 6px;
 }
-.render {
-  display: grid;
-  gap: 6px;
-}
-.row.ends {
-  flex-wrap: wrap;
-}
-.row.ends input[type='text'] {
-  flex: 1 0 100%;
-}
-.row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.row select,
-.row .hint,
-.row input[type='text'] {
-  flex: 1;
-  min-width: 0;
-}
-.row .hint.against {
-  flex: none;
-}
-.row input[type='text'] {
-  font-family: var(--orca-font-mono, ui-monospace, monospace);
-}
-.hint {
-  color: var(--orca-muted-foreground);
-}
-
 /* Setup: covers the views while it is open */
 main > section.setup {
   z-index: 2;
