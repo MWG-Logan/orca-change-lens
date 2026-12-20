@@ -351,6 +351,18 @@ async function branchPoint(cwd: string, head: string): Promise<string | null> {
   return base && base !== head ? base : null
 }
 
+/** Whether a commit holds this projection's definition, in either layout `projectionsIn` reads. */
+async function definedAt(cwd: string, commit: string, projection: string): Promise<boolean> {
+  for (const file of [`${projection}/projection.json`, `${projection}.json`]) {
+    const found = await run('git', ['cat-file', '-e', `${commit}:./.github/projections/${file}`], cwd).then(
+      () => true,
+      () => false
+    )
+    if (found) return true
+  }
+  return false
+}
+
 async function refsIn(cwd: string) {
   const head = await run('git', ['rev-parse', 'HEAD'], cwd)
   const previous = await run('git', ['rev-parse', '--verify', '--quiet', 'HEAD~1'], cwd).catch(() => null)
@@ -413,6 +425,11 @@ async function render(orca: OrcaWorkerApi, projection: string, checkout?: string
   async function build(): Promise<void> {
     const range = `${base}..${head}`
     const common = ['compare', range, '-p', projection, '--trust']
+    // The CLI applies the base commit's definition, and refuses when only the head has one: a
+    // projection added on this branch, compared with a commit from before it.
+    if (!(await definedAt(cwd, base, projection)) && (await definedAt(cwd, head, projection))) {
+      common.push('--definition', 'head')
+    }
     say(`Rendering ${projection} (this runs the repository's build)…`)
     await run(
       'projections',
