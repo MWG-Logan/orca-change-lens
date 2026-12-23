@@ -48,7 +48,7 @@ flowchart LR
 
 A render compares `HEAD` with the comparison chosen after **vs**. The default, **Branch point**, is where the branch left the default branch (`git merge-base HEAD origin/HEAD`), or the previous commit when those are the same. The other choices are the previous commit, one of the newest eight branches or six tags, or any ref or SHA you type. A projection added on the branch has no definition at the older commit, so the render then applies the head commit's definition to both sides (`--definition head`).
 
-The viewer in the panel is the CLI's embeddable export (`--pr-artifact`), not its standalone page. Orca's panel frames refuse the `blob:` frames the standalone page uses; the embeddable one frames its renderer with `srcdoc`, which they allow.
+The viewer in the panel is the CLI's embeddable export (`--pr-artifact`), not its standalone page. Orca's panel frames refuse the `blob:` frames the standalone page uses; the embeddable one frames its renderer with `srcdoc`, which they allow. The panel sends it Orca's colors through the CLI's [embedding bridge](https://github.com/githubnext/projections/blob/main/docs/contracts/embedding-bridge.md), so the viewer follows Orca's theme. A render made with CLI 0.9.0 has no bridge and follows the system's light or dark setting until you render it again.
 
 Only the newest render of each repository and projection is kept, and at most six of those. A render is about 10 MB. They live under `%LOCALAPPDATA%\change-lens\runs` on Windows and `~/.cache/change-lens/runs` elsewhere.
 
@@ -57,7 +57,7 @@ Only the newest render of each repository and projection is kept, and at most si
 | What | Version |
 | --- | --- |
 | Orca | 1.4.291 or newer (developed on 1.4.314) |
-| Projections CLI `projections` | 0.9.0 or newer, on your `PATH`. See its [install guide](https://github.com/githubnext/projections/blob/main/docs/agents/install.md) |
+| Projections CLI `projections` | 0.11.0 or newer, on your `PATH`. See its [install guide](https://github.com/githubnext/projections/blob/main/docs/agents/install.md) |
 | A local git checkout | Open as a workspace in Orca |
 
 The plugin itself installs no packages.
@@ -93,7 +93,7 @@ orca plugin update mwg-logan.change-lens
 
 - **Rendering runs the repository's own code.** Picking a projection or a comparison that has no render yet starts one, and so does **↻**; switching workspace or opening the panel never does. A render calls `projections compare --trust`, which lets a projection's extractor restore and build the project at both commits. Only render repositories you would build.
 - **Adopt writes to your checkout, and nothing else does.** It adds one `projection.json` per projection under `.github/projections`, as new uncommitted files, only in a workspace Orca lists and only when you press it. The plugin never commits or pushes; its `git` calls are `merge-base`, `rev-parse`, `for-each-ref` and `cat-file`. Everything else it writes goes in its renders folder.
-- **On Windows, Adopt also edits what the CLI wrote for .NET projections.** It adds five standard variable names to the definition's `execution.environment`: `PROCESSOR_ARCHITECTURE`, `ProgramFiles`, `ProgramData`, `APPDATA`, `LOCALAPPDATA`. The CLI passes an extractor only the variables its definition names, and without these `dotnet` fails "verifying workloads" and NuGet with "Value cannot be null (Parameter 'path1')". The names are harmless on other systems, where they are simply unset.
+- **On Windows, Adopt also edits what the CLI wrote for .NET projections.** It adds five standard variable names to the definition's `execution.environment`: `PROCESSOR_ARCHITECTURE`, `ProgramFiles`, `ProgramData`, `APPDATA`, `LOCALAPPDATA`. Without `APPDATA`, the CLI gives `dotnet` an empty settings folder instead of yours, and a repository with no `nuget.config` of its own fails to render with "Duplicate JSON object key" (seen on CLI 0.11.0 and 0.12.0). The names are harmless on other systems, where they are simply unset.
 - **The MCP server runs without `--trust`.** Agents can list, inspect and compare projections, but the CLI will not run repository code or write repository files for them.
 - **It runs as you.** Orca calls this kind of plugin a trusted worker: it is not sandboxed, and can read what you can read. It runs three programs: `projections`, `git`, and your system's file opener for **Browser ↗**. Read `src/worker.ts` before you approve it.
 - **It makes no network requests** of its own, and the embedded viewer's page forbids them.
@@ -104,12 +104,14 @@ orca plugin update mwg-logan.change-lens
 - The first render of a repository restores and builds both commits, so it can take several minutes. Later ones are mostly cached by the CLI and take seconds.
 - The `projections` MCP server only starts in an agent session whose folder is inside a git repository.
 - Orca blocks the viewer's background layout worker. It lays out on the main thread instead, so a very large graph takes a moment to appear.
-- The two sidebar fixes to the viewer (the wrapping title and the resizable details pane) hook class names from CLI 0.9.0. If a later CLI renames them, those stop applying and everything else carries on.
+- The two sidebar fixes to the viewer (the wrapping title and the resizable details pane) hook the CLI's class names, last checked on 0.12.0. If a later CLI renames them, those stop applying and everything else carries on.
 - A render always ends at the checked-out commit. The comparison moves the other end only.
 - One render is kept per workspace and projection, so going back to a comparison you looked at earlier renders it again. A warm render takes seconds.
 - A .NET definition adopted outside the panel (with `projections adopt` in a terminal) does not get the Windows variables. Add the five names above to its `execution.environment` by hand.
 
 ## What was tested
+
+With Projections 0.11.0 and 0.12.0, in Edge with a stand-in for Orca's panel API, not yet in Orca itself: the viewer taking the panel's light and dark colors, following a change of theme, and keeping them when another render is shown; and the details pane's wrapping title and resizing.
 
 On Windows 11 with Orca 1.4.314, Projections 0.9.0 and Node 22.22:
 
