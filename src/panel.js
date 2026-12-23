@@ -105,6 +105,24 @@ function embedResize() {
   document.addEventListener('pointerleave', () => pane || root.classList.remove('cl-edge'))
 }
 const EMBED_HEAD = `<style>${EMBED_STYLE}</style><script>(${embedResize})()</` + `script></head>`
+// The CLI's page takes the host's colors over postMessage: its embedding bridge, in
+// docs/contracts/embedding-bridge.md of githubnext/projections. It listens once its own script
+// has started, which can be after the frame loads, so `hello` repeats until it answers `ready`.
+const BRIDGE = { protocol: 'projections-embed', version: 1 }
+const HELLO_EVERY_MS = 250
+/** Then give up: a render made before CLI 0.10 never answers, and keeps the system's colors. */
+const HELLO_FOR_MS = 30_000
+const TOKENS = {
+  'bgColor-default': '--orca-background',
+  'fgColor-default': '--orca-foreground',
+  'fgColor-muted': '--orca-muted-foreground',
+  'borderColor-default': '--orca-border',
+  'fgColor-accent': '--orca-ring',
+  'focus-outlineColor': '--orca-ring'
+}
+let greeting = null // the timer repeating `hello`, while the page has not answered
+let bridged = false // whether the page in the frame has answered
+
 // Changes
 const changes = new Map()
 
@@ -133,6 +151,57 @@ function say(message, error) {
 const fail = (error) => say(`Error: ${error?.message ?? error}`, true)
 
 // ---- Explore -------------------------------------------------------------------------------
+
+const tell = (message) => el.embed.contentWindow?.postMessage({ ...BRIDGE, ...message }, '*')
+
+function stopGreeting() {
+  clearInterval(greeting)
+  greeting = null
+}
+
+/** Opens the bridge to the page that has just loaded in the frame. */
+function greet() {
+  stopGreeting()
+  bridged = false
+  const until = Date.now() + HELLO_FOR_MS
+  tell({ type: 'hello' })
+  greeting = setInterval(() => (Date.now() < until ? tell({ type: 'hello' }) : stopGreeting()), HELLO_EVERY_MS)
+}
+
+/** Orca's colors as the bridge takes them. One value it cannot read refuses the whole message,
+ *  so each is resolved by the browser first: that leaves no `var()` or `color-mix()` behind. */
+function orcaColors() {
+  const probe = node('span')
+  probe.hidden = true
+  document.body.append(probe)
+  const tokens = {}
+  for (const [token, variable] of Object.entries(TOKENS)) {
+    if (!getComputedStyle(probe).getPropertyValue(variable).trim()) continue
+    probe.style.color = `var(${variable})`
+    tokens[token] = getComputedStyle(probe).color
+  }
+  probe.remove()
+  return tokens
+}
+
+function sendTheme() {
+  if (!bridged) return
+  const colorMode = document.documentElement.classList.contains('light') ? 'light' : 'dark'
+  tell({ type: 'theme', colorMode, tokens: orcaColors() })
+}
+
+// Emptying the frame loads a blank page, which has no bridge.
+el.embed.addEventListener('load', () => embedShown && greet())
+window.addEventListener('message', (event) => {
+  const message = event.data
+  if (event.source !== el.embed.contentWindow || message?.protocol !== BRIDGE.protocol) return
+  if (message.version !== BRIDGE.version || message.type !== 'ready') return
+  // It answers every `hello`. Only the first counts, and never one from the page shown before.
+  if (greeting === null) return
+  stopGreeting()
+  bridged = true
+  sendTheme()
+})
 
 async function showPage(run) {
   el.pageOpen.hidden = !run.pageSize
@@ -243,6 +312,8 @@ function select(run) {
   embedShown = null
   el.embed.hidden = true
   el.embed.removeAttribute('srcdoc')
+  stopGreeting()
+  bridged = false
   el.filter.value = ''
   el.counts.replaceChildren()
   el.list.replaceChildren()
@@ -550,8 +621,10 @@ async function refresh(preferId) {
   }
   if (pinned && !state.runs.some((run) => run.id === pinned)) pinned = null
 
-  el.cli.className = state.cli.ok ? 'cli' : 'cli bad'
-  el.cli.textContent = state.cli.ok ? `projections ${state.cli.version}` : `Live renders are off: ${state.cli.error}`
+  el.cli.className = state.cli.ok && !state.cli.outdated ? 'cli' : 'cli bad'
+  el.cli.textContent = state.cli.ok
+    ? `projections ${state.cli.version}${state.cli.outdated ? ` (Change Lens needs ${state.cli.minimum} or newer)` : ''}`
+    : `Live renders are off: ${state.cli.error}`
   el.dot.className = `dot ${state.busy ? 'working' : state.cli.ok ? 'ok' : 'bad'}`
   el.render.hidden = !state.workspaces.length
   if (state.workspaces.length) drawWorkspaces()
@@ -629,6 +702,8 @@ orca.plugin.on('lens.setup', ({ workspaceId }) => {
   drawWorkspaces()
   void openSetup()
 })
+// Orca has already changed the --orca-* variables and the class on <html> by now.
+orca.on('theme', sendTheme)
 orca.on('workspace.changed', () => void refresh().catch(fail))
 
 void refresh().catch(fail)

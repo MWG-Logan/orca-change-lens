@@ -10,6 +10,7 @@ import { changeItems, countsOf, type Comparison } from './changes'
 import { displayOf, withWindowsDotnetEnvironment } from './definitions'
 import type { Candidate, Counts, LensState, LocalWorkspace, RunSummary } from './protocol'
 import { checkRef, REF_FORMAT, refChoices, shortRef } from './refs'
+import { isOlder, MINIMUM_CLI } from './versions'
 
 const RUNS = join(process.env.LOCALAPPDATA ?? join(homedir(), '.cache'), 'change-lens', 'runs')
 /** Characters of page HTML per `lens.page` answer; JSON escaping can nearly double them. */
@@ -310,11 +311,14 @@ async function cli(): Promise<LensState['cli']> {
 
 async function probeCli(): Promise<LensState['cli']> {
   try {
-    return { ok: true, version: (await run('projections', ['--version'])).replace(/^projections\s+/, '') }
+    const version = (await run('projections', ['--version'])).replace(/^projections\s+/, '')
+    return { ok: true, version, minimum: MINIMUM_CLI, outdated: isOlder(version, MINIMUM_CLI) }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return {
       ok: false,
+      minimum: MINIMUM_CLI,
+      outdated: false,
       error: /EPERM|EACCES|denied/i.test(message)
         ? 'Windows blocked projections.exe from running (Defender attack surface reduction).'
         : /ENOENT/.test(message)

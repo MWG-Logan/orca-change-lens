@@ -12,8 +12,10 @@ export const WINDOWS_DOTNET_ENVIRONMENT = [
 type Definition = { execution?: { environment?: unknown } } & Record<string, unknown>
 
 /** The CLI runs an extractor with only the variables its definition names, and the names it
- *  proposes for .NET projections are not enough on Windows: `dotnet` fails "verifying
- *  workloads" and NuGet with "Value cannot be null (Parameter 'path1')". Returns the definition
+ *  proposes for .NET projections leave out where Windows keeps a person's own NuGet settings.
+ *  Since 0.11 the CLI supplies the machine's folders itself, but points `APPDATA` at an empty one
+ *  unless it is named. A repository without its own nuget.config then fails to render, with
+ *  "Duplicate JSON object key" for nuget.org (seen on 0.11.0 and 0.12.0). Returns the definition
  *  with the missing names added, or null when it is not a .NET one or already has them. */
 export function withWindowsDotnetEnvironment(definition: Definition): Definition | null {
   const names = definition.execution?.environment

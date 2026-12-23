@@ -71,7 +71,8 @@ export type LensState = {
   /** The workspace focused in Orca; `local` is false when it is on another host or not a checkout. */
   focused: { id: string | null; name: string; local: boolean } | null
   workspaces: LocalWorkspace[]
-  cli: { ok: boolean; version?: string; error?: string }
+  /** `outdated` when the CLI is older than `minimum`, the oldest one the plugin supports. */
+  cli: { ok: boolean; version?: string; minimum: string; outdated: boolean; error?: string }
   runs: RunSummary[]
   busy: string | null
   /** Why the last live render failed, if it did. */
