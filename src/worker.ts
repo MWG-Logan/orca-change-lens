@@ -4,10 +4,11 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, delimiter, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { changeItems, countsOf, type Comparison } from './changes'
 import { displayOf, withWindowsDotnetEnvironment } from './definitions'
+import { assetFor, cliAction, installCli, latestVersion } from './install'
 import type { Candidate, Counts, LensState, LocalWorkspace, RunSummary } from './protocol'
 import { checkRef, REF_FORMAT, refChoices, shortRef } from './refs'
 import { isOlder, MINIMUM_CLI } from './versions'
@@ -59,12 +60,20 @@ function forget(runId: string): void {
   pages.delete(`${runId}/embed`)
 }
 
+/** Where the CLI goes when there is none yet. */
+const CLI_FOLDER = join(homedir(), '.local', 'bin')
+const CLI_FILE = process.platform === 'win32' ? 'projections.exe' : 'projections'
+
 /** Orca starts plugin workers with a trimmed environment. `dotnet` and NuGet need the standard
  *  Windows locations, and the CLI can only pass on variables that exist, so fill in what is
  *  missing from what is known. Returns the names it added. */
 function toolEnvironment(): { env: NodeJS.ProcessEnv; filled: string[] } {
   const env: NodeJS.ProcessEnv = { ...process.env }
   const filled: string[] = []
+  // Windows spells it `Path`. Last, so anything already on PATH still wins.
+  const path = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH'
+  const folders = (env[path] ?? '').split(delimiter).filter(Boolean)
+  if (!folders.some((folder) => samePath(folder, CLI_FOLDER))) env[path] = [...folders, CLI_FOLDER].join(delimiter)
   if (process.platform !== 'win32') return { env, filled }
   const has = (name: string) => Object.keys(env).some((key) => key.toLowerCase() === name.toLowerCase())
   const put = (name: string, value: string | undefined) => {
@@ -84,6 +93,13 @@ function toolEnvironment(): { env: NodeJS.ProcessEnv; filled: string[] } {
   return { env, filled }
 }
 const tools = toolEnvironment()
+
+/** The CLI file that runs: the first on PATH, or where an install would put it. */
+function cliFile(): string {
+  const path = Object.entries(tools.env).find(([key]) => key.toUpperCase() === 'PATH')?.[1] ?? ''
+  const files = path.split(delimiter).filter(Boolean).map((folder) => join(folder, CLI_FILE))
+  return files.find((file) => existsSync(file)) ?? join(CLI_FOLDER, CLI_FILE)
+}
 
 function run(file: string, args: string[], cwd?: string, timeout = 30_000): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -236,8 +252,10 @@ async function workspaces(orca: OrcaWorkerApi): Promise<Pick<LensState, 'focused
   }
 }
 
-const samePath = (a: string, b: string) =>
-  a.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase() === b.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
+function samePath(a: string, b: string): boolean {
+  const plain = (path: string) => path.replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase()
+  return plain(a) === plain(b)
+}
 
 /** The local workspace at `path`. Setup writes files, so it only works on a workspace Orca
  *  lists, never on whatever path a caller names. */
@@ -299,24 +317,71 @@ async function projectionsIn(path: string | null): Promise<{ id: string; rendere
   )
 }
 
-let cliChecked: { at: number; value: LensState['cli'] } | null = null
+type Probe = Omit<LensState['cli'], 'latest' | 'action' | 'target'> & { missing: boolean }
+let cliChecked: { at: number; value: Probe } | null = null
+
+let latest: string | null = null
+let latestDue = 0
+/** Asks GitHub for the newest release, at most every six hours and only while a panel is open.
+ *  The panel does not wait for it: it is told when the answer changes what it shows. */
+function checkLatest(orca: OrcaWorkerApi): void {
+  if (Date.now() < latestDue) return
+  latestDue = Date.now() + 6 * 60 * 60_000
+  latestVersion(fetch).then(
+    (version) => {
+      if (version === latest) return
+      latest = version
+      orca.panels.post('lens.changed', { runId: null })
+    },
+    () => {
+      // Offline, most likely. The button for a missing or outdated CLI does not need the answer.
+      latestDue = Date.now() + 30 * 60_000
+    }
+  )
+}
+
+/** Replaces the CLI, or adds it, as the panel's button asks. */
+async function install(orca: OrcaWorkerApi): Promise<void> {
+  const say = (message: string | null) => {
+    busy = message
+    orca.panels.post('lens.progress', { message })
+  }
+  const asset = assetFor(process.platform, process.arch)
+  if (!asset) throw new Error('Projections has no release for this kind of machine.')
+  const version = await installCli({ target: cliFile(), asset, run, get: fetch, say })
+  latest = version
+  cliChecked = null
+  busy = null
+  orca.panels.post('lens.changed', { runId: null })
+  orca.panels.post('lens.progress', {
+    message: `Projections ${version} is installed. Agent sessions already open use it once they restart.`
+  })
+  orca.panels.post('lens.progress', { message: null })
+}
+
+async function cli(): Promise<LensState['cli']> {
+  const { missing, ...found } = await probed()
+  const wanted = cliAction({ missing, version: found.version, outdated: found.outdated, latest })
+  return { ...found, latest, action: assetFor(process.platform, process.arch) ? wanted : null, target: cliFile() }
+}
 
 /** Remembered for a minute: a blocked launch is slow to fail. */
-async function cli(): Promise<LensState['cli']> {
+async function probed(): Promise<Probe> {
   if (cliChecked && Date.now() - cliChecked.at < 60_000) return cliChecked.value
   const value = await probeCli()
   cliChecked = { at: Date.now(), value }
   return value
 }
 
-async function probeCli(): Promise<LensState['cli']> {
+async function probeCli(): Promise<Probe> {
   try {
     const version = (await run('projections', ['--version'])).replace(/^projections\s+/, '')
-    return { ok: true, version, minimum: MINIMUM_CLI, outdated: isOlder(version, MINIMUM_CLI) }
+    return { ok: true, missing: false, version, minimum: MINIMUM_CLI, outdated: isOlder(version, MINIMUM_CLI) }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     return {
       ok: false,
+      missing: /ENOENT/.test(message),
       minimum: MINIMUM_CLI,
       outdated: false,
       error: /EPERM|EACCES|denied/i.test(message)
@@ -464,7 +529,23 @@ async function render(orca: OrcaWorkerApi, projection: string, checkout?: string
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
-  orca.panels.handle('lens.state', () => state(orca))
+  orca.panels.handle('lens.state', () => {
+    checkLatest(orca)
+    return state(orca)
+  })
+
+  orca.panels.handle('lens.install', () => {
+    if (busy) return { started: false, reason: 'Wait for what is running to finish first.' }
+    busy = 'Starting…'
+    void install(orca).catch((error) => {
+      busy = null
+      const message = error instanceof Error ? error.message : String(error)
+      console.error(`install failed: ${message}`)
+      orca.panels.post('lens.progress', { message: `Failed: ${message}` })
+      orca.panels.post('lens.progress', { message: null })
+    })
+    return { started: true }
+  })
 
   orca.panels.handle('lens.page', async ({ runId, offset, kind }) => {
     const page = await pageOf(runId, kind)

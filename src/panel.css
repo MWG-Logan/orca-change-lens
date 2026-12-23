@@ -361,6 +361,20 @@ footer {
   display: grid;
   gap: 6px;
 }
+.ask {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ask span {
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
+}
+button.small {
+  flex: none;
+  padding: 1px 8px;
+}
 /* Setup: covers the views while it is open */
 main > section.setup {
   z-index: 2;

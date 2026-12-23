@@ -72,7 +72,19 @@ export type LensState = {
   focused: { id: string | null; name: string; local: boolean } | null
   workspaces: LocalWorkspace[]
   /** `outdated` when the CLI is older than `minimum`, the oldest one the plugin supports. */
-  cli: { ok: boolean; version?: string; minimum: string; outdated: boolean; error?: string }
+  cli: {
+    ok: boolean
+    version?: string
+    minimum: string
+    outdated: boolean
+    error?: string
+    /** The newest release, once known. */
+    latest: string | null
+    /** What the panel offers to do, or null when nothing is needed or this machine has no release. */
+    action: 'install' | 'update' | null
+    /** The file `action` would write. */
+    target: string
+  }
   runs: RunSummary[]
   busy: string | null
   /** Why the last live render failed, if it did. */
@@ -114,6 +126,8 @@ declare module 'orca' {
     /** Writes definitions for these candidates into the workspace's .github/projections.
      *  `patched` are the ones given the Windows .NET variables. Runs no repository code. */
     'lens.adopt': { input: { path: string; ids: string[] }; output: { adopted: string[]; patched: string[] } }
+    /** Downloads the newest CLI release, verifies it, and puts it at the state's `cli.target`. */
+    'lens.install': { output: { started: boolean; reason?: string } }
     /** Opens the run's self-contained interactive page in the default browser. */
     'lens.open': { input: { runId: string }; output: { opened: boolean } }
     /** Switches every open panel to a run and tab. */

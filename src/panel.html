@@ -74,9 +74,15 @@
     </main>
 
     <footer>
+      <div id="cli-ask" class="ask" role="group" aria-labelledby="cli-ask-text" hidden>
+        <span id="cli-ask-text"></span>
+        <button id="cli-yes" class="small primary"></button>
+        <button id="cli-no" class="small">Cancel</button>
+      </div>
       <div class="status">
         <span id="dot" class="dot"></span>
         <span id="cli" class="cli"></span>
+        <button id="cli-go" class="small" hidden></button>
         <span id="busy" class="busy" aria-live="polite"></span>
       </div>
     </footer>
