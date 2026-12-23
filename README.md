@@ -21,6 +21,7 @@ A **projection** is one structural view of a repository that the CLI knows how t
 | Comparison (after **vs**) | Where the branch left the default branch, the previous commit, a recent branch or tag, or a ref you type. |
 | Workspace | It follows the workspace focused in Orca until you pick another, and lists every git workspace on this machine under **Ready to render** or **Not set up**. Switching workspace shows its newest render; it never starts one. |
 | Set up | For a workspace with no projections: the ones the CLI proposes for it, as a checklist. **Adopt** writes the ticked ones into the checkout. **Set up**, beside the projection list, opens the same checklist later with the adopted ones marked. |
+| Footer | The version of the Projections CLI. **Install** appears beside it when the CLI is missing, and **Update** when a newer one is out. |
 | Status bar | The newest render's counts, such as `+204 −20 ~73`. |
 
 In Explore, drag the left edge of the details pane to resize it; double-click the edge to put it back. **Browser ↗** opens the render as a standalone page in your browser.
@@ -57,7 +58,8 @@ Only the newest render of each repository and projection is kept, and at most si
 | What | Version |
 | --- | --- |
 | Orca | 1.4.291 or newer (developed on 1.4.314) |
-| Projections CLI `projections` | 0.11.0 or newer, on your `PATH`. See its [install guide](https://github.com/githubnext/projections/blob/main/docs/agents/install.md) |
+| Projections CLI `projections` | 0.11.0 or newer, on your `PATH`. The panel can install it for you, or see its [install guide](https://github.com/githubnext/projections/blob/main/docs/agents/install.md) |
+| GitHub CLI `gh` | Any version with `gh attestation verify`. Only the panel's **Install** and **Update** need it, to check the download |
 | A local git checkout | Open as a workspace in Orca |
 
 The plugin itself installs no packages.
@@ -92,11 +94,12 @@ orca plugin update mwg-logan.change-lens
 ## What it can and cannot do to your repositories
 
 - **Rendering runs the repository's own code.** Picking a projection or a comparison that has no render yet starts one, and so does **↻**; switching workspace or opening the panel never does. A render calls `projections compare --trust`, which lets a projection's extractor restore and build the project at both commits. Only render repositories you would build.
-- **Adopt writes to your checkout, and nothing else does.** It adds one `projection.json` per projection under `.github/projections`, as new uncommitted files, only in a workspace Orca lists and only when you press it. The plugin never commits or pushes; its `git` calls are `merge-base`, `rev-parse`, `for-each-ref` and `cat-file`. Everything else it writes goes in its renders folder.
+- **Adopt writes to your checkout, and nothing else does.** It adds one `projection.json` per projection under `.github/projections`, as new uncommitted files, only in a workspace Orca lists and only when you press it. The plugin never commits or pushes; its `git` calls are `merge-base`, `rev-parse`, `for-each-ref` and `cat-file`. Everything else it writes goes in its renders folder, apart from the CLI itself (below).
 - **On Windows, Adopt also edits what the CLI wrote for .NET projections.** It adds five standard variable names to the definition's `execution.environment`: `PROCESSOR_ARCHITECTURE`, `ProgramFiles`, `ProgramData`, `APPDATA`, `LOCALAPPDATA`. Without `APPDATA`, the CLI gives `dotnet` an empty settings folder instead of yours, and a repository with no `nuget.config` of its own fails to render with "Duplicate JSON object key" (seen on CLI 0.11.0 and 0.12.0). The names are harmless on other systems, where they are simply unset.
 - **The MCP server runs without `--trust`.** Agents can list, inspect and compare projections, but the CLI will not run repository code or write repository files for them.
-- **It runs as you.** Orca calls this kind of plugin a trusted worker: it is not sandboxed, and can read what you can read. It runs three programs: `projections`, `git`, and your system's file opener for **Browser ↗**. Read `src/worker.ts` before you approve it.
-- **It makes no network requests** of its own, and the embedded viewer's page forbids them.
+- **It runs as you.** Orca calls this kind of plugin a trusted worker: it is not sandboxed, and can read what you can read. It runs four programs: `projections`, `git`, your system's file opener for **Browser ↗**, and `gh` when you install or update the CLI. Read `src/worker.ts` before you approve it.
+- **It makes network requests only to GitHub, and only about the CLI.** While the panel is open it asks at most every six hours which Projections release is the newest. It sends no token and nothing about you or your repositories. The embedded viewer's page forbids requests altogether.
+- **Install and Update write one program, after you confirm.** The panel first says which file it will write. It then downloads the release, checks its checksum and its signature with `gh attestation verify`, and starts it once; if any of that fails, the CLI you had stays as it was. Update replaces the `projections` that is first on your `PATH`; Install uses `~/.local/bin`. The panel finds it there either way, but your agents only do when that folder is on your `PATH`. Agent sessions already open keep the old version until they restart.
 
 ## Known limits
 
@@ -113,6 +116,8 @@ orca plugin update mwg-logan.change-lens
 
 With Projections 0.11.0 and 0.12.0, in Edge with a stand-in for Orca's panel API, not yet in Orca itself: the viewer taking the panel's light and dark colors, following a change of theme, and keeping them when another render is shown; and the details pane's wrapping title and resizing.
 
+On Windows 11, outside Orca: updating a scratch copy of the CLI from the real 0.12.0 release, checksum and signature included, and replacing a CLI that was running. In Edge with the same stand-in: the footer's button and its confirmation.
+
 On Windows 11 with Orca 1.4.314, Projections 0.9.0 and Node 22.22:
 
 - The tests and the typecheck.
@@ -124,6 +129,7 @@ On Windows 11 with Orca 1.4.314, Projections 0.9.0 and Node 22.22:
 
 Not tested yet:
 
+- **Install** and **Update** pressed in Orca itself.
 - macOS and Linux. **Browser ↗** uses `open` and `xdg-open` there, and neither has been run.
 - An agent session using the MCP server's tools. The server starts and answers its handshake.
 - Projections other than .NET ones.

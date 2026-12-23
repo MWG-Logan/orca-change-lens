@@ -26,6 +26,11 @@ const el = {
   list: $('list'),
   dot: $('dot'),
   cli: $('cli'),
+  cliGo: $('cli-go'),
+  cliAsk: $('cli-ask'),
+  cliAskText: $('cli-ask-text'),
+  cliYes: $('cli-yes'),
+  cliNo: $('cli-no'),
   render: $('render'),
   workspace: $('workspace'),
   against: $('against'),
@@ -345,7 +350,7 @@ function select(run) {
 
 /** What stands between this person and a first render. */
 function firstStep() {
-  if (!state?.cli.ok) return `${state?.cli.error ?? 'The projections CLI is not available.'} Install it from github.com/githubnext/projections.`
+  if (!state?.cli.ok) return `${state?.cli.error ?? 'The projections CLI is not available.'} ${state?.cli.action ? 'Press Install at the bottom.' : 'See github.com/githubnext/projections.'}`
   if (!state.workspaces.length) return 'Live renders need a git workspace on this machine, and Orca lists none.'
   const chosen = target()
   if (!chosen) return 'The focused workspace is not on this machine. Pick a local one at the top.'
@@ -612,6 +617,42 @@ async function adoptPicked() {
   }
 }
 
+// ---- The CLI -------------------------------------------------------------------------------
+
+function drawCli() {
+  const { ok, version, latest, action, error, outdated, minimum } = state.cli
+  el.cli.className = ok && !outdated ? 'cli' : 'cli bad'
+  el.cli.textContent = ok
+    ? `projections ${version}${outdated ? ` (Change Lens needs ${minimum} or newer)` : ''}`
+    : `Live renders are off: ${error}`
+  el.cliGo.hidden = !action
+  el.cliGo.disabled = Boolean(state.busy)
+  el.cliGo.textContent = `${action === 'install' ? 'Install' : 'Update'}${latest ? ` ${latest}` : ''}`
+  if (!action || state.busy) el.cliAsk.hidden = true
+}
+
+/** Says what will be written and where, before anything is. */
+function askCli() {
+  const { version, latest, action, target: file } = state.cli
+  const next = latest ? `Projections ${latest}` : 'the newest Projections'
+  el.cliAskText.textContent =
+    action === 'install'
+      ? `Download ${next} from GitHub (about 60 MB), verify it, and save it as ${file}?`
+      : `Download ${next} from GitHub (about 60 MB), verify it, and replace version ${version} at ${file}?`
+  el.cliYes.textContent = action === 'install' ? 'Install' : 'Replace'
+  el.cliAsk.hidden = false
+  el.cliYes.focus()
+}
+
+async function installCli() {
+  el.cliAsk.hidden = true
+  const answer = await orca.plugin.request('lens.install')
+  if (!answer.started) return say(answer.reason ?? 'Could not start.', true)
+  el.cliGo.disabled = true
+  el.renderGo.disabled = true
+  el.dot.className = 'dot working'
+}
+
 async function refresh(preferId) {
   state = await orca.plugin.request('lens.state')
   const made = preferId ? state.runs.find((run) => run.id === preferId) : null
@@ -621,10 +662,7 @@ async function refresh(preferId) {
   }
   if (pinned && !state.runs.some((run) => run.id === pinned)) pinned = null
 
-  el.cli.className = state.cli.ok && !state.cli.outdated ? 'cli' : 'cli bad'
-  el.cli.textContent = state.cli.ok
-    ? `projections ${state.cli.version}${state.cli.outdated ? ` (Change Lens needs ${state.cli.minimum} or newer)` : ''}`
-    : `Live renders are off: ${state.cli.error}`
+  drawCli()
   el.dot.className = `dot ${state.busy ? 'working' : state.cli.ok ? 'ok' : 'bad'}`
   el.render.hidden = !state.workspaces.length
   if (state.workspaces.length) drawWorkspaces()
@@ -646,6 +684,11 @@ el.pageOpen.addEventListener('click', async () => {
   const answer = await orca.plugin.request('lens.open', { runId: current.id })
   say(answer.opened ? 'Opened in your browser.' : 'Could not open the page.', !answer.opened)
 })
+el.cliGo.addEventListener('click', askCli)
+el.cliNo.addEventListener('click', () => {
+  el.cliAsk.hidden = true
+})
+el.cliYes.addEventListener('click', () => void installCli().catch(fail))
 el.renderGo.addEventListener('click', () => void startRender().catch(fail))
 el.workspace.addEventListener('change', () => {
   picked = el.workspace.value || null
@@ -675,7 +718,8 @@ el.setupAll.addEventListener('change', () => {
 
 orca.plugin.on('lens.progress', ({ message }) => {
   if (message !== null) return say(message, message.startsWith('Failed'))
-  el.renderGo.disabled = el.projection.disabled
+  el.renderGo.disabled = el.projection.disabled || !state?.cli.ok
+  el.cliGo.disabled = false
   el.dot.className = `dot ${state?.cli.ok ? 'ok' : 'bad'}`
 })
 orca.plugin.on('lens.changed', ({ runId }) => {
