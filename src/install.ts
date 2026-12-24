@@ -78,7 +78,8 @@ async function download(get: Fetch, url: string): Promise<Buffer> {
 }
 
 /** Downloads the newest release, verifies it, and puts it at `target`. Whatever was there stays
- *  in place until the new one has been verified and has started. Returns the version installed. */
+ *  in place until the new one has been verified, and is put back if the new one does not start.
+ *  Returns the version installed. */
 export async function installCli(options: {
   target: string
   asset: string
@@ -106,19 +107,29 @@ export async function installCli(options: {
     throw new Error('The download does not match its checksum, so it was not installed.')
   const folder = dirname(target)
   await mkdir(folder, { recursive: true })
-  // Beside the target, so moving it into place is a rename; named so that Windows will start it.
+  // Beside the target, so moving it into place is a rename.
   const stamp = `change-lens-${Date.now()}`
-  const fresh = join(folder, `projections-${stamp}${target.endsWith('.exe') ? '.exe' : ''}`)
+  const fresh = join(folder, `projections-${stamp}.download`)
   const proof = join(folder, `projections-${stamp}.sigstore.json`)
+  const old = `${target}.${stamp}.old`
   try {
     await writeFile(fresh, program)
     await writeFile(proof, bundle)
     await verify(run, fresh, proof, tag)
     await chmod(fresh, 0o755)
-    say(`Starting Projections ${version} for the first time…`)
-    const started = (await run(fresh, ['--version'], undefined, FIRST_START_TIMEOUT_MS)).replace(/^projections\s+/, '')
-    if (started !== version) throw new Error(`The download says it is version ${started}, not ${version}, so it was not installed.`)
-    await swap(fresh, target, `${target}.${stamp}.old`)
+    const had = await swap(fresh, target, old)
+    try {
+      // Started from where it will live: a rule that lets the program run names that path, and
+      // would block the same program under any other name.
+      say(`Starting Projections ${version} for the first time…`)
+      const started = (await run(target, ['--version'], undefined, FIRST_START_TIMEOUT_MS)).replace(/^projections\s+/, '')
+      if (started !== version) throw new Error(`The download says it is version ${started}, not ${version}, so it was not installed.`)
+    } catch (error) {
+      // Moved back out rather than deleted: Windows may still hold a program it has just run.
+      await rename(target, fresh)
+      if (had) await rename(old, target)
+      throw error
+    }
   } finally {
     await rm(fresh, { force: true }).catch(() => undefined)
     await rm(proof, { force: true }).catch(() => undefined)
@@ -145,8 +156,9 @@ async function verify(run: Run, file: string, bundle: string, tag: string): Prom
   if (!isFromRepository(output)) throw new Error('The download was not signed by the Projections repository, so it was not installed.')
 }
 
-/** Windows will not overwrite a program that is running, but will rename it. */
-async function swap(fresh: string, target: string, old: string): Promise<void> {
+/** Windows will not overwrite a program that is running, but will rename it. Returns whether
+ *  there was a program at `target`, which is now at `old`. */
+async function swap(fresh: string, target: string, old: string): Promise<boolean> {
   const had = existsSync(target)
   if (had) await rename(target, old)
   try {
@@ -155,6 +167,7 @@ async function swap(fresh: string, target: string, old: string): Promise<void> {
     if (had) await rename(old, target)
     throw error
   }
+  return had
 }
 
 /** Removes the copies earlier updates moved aside. One still running stays for the next update. */
