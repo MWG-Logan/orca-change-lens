@@ -37,7 +37,7 @@ async function attempt(options: { get?: Fetch; run?: Run }) {
       (version) => ({ version, error: null }),
       (error: Error) => ({ version: null, error: error.message })
     )
-    return { ...result, calls, content: await readFile(target, 'utf8'), files: await readdir(folder) }
+    return { ...result, calls, target, content: await readFile(target, 'utf8'), files: await readdir(folder) }
   } finally {
     await rm(folder, { recursive: true, force: true })
   }
@@ -87,6 +87,27 @@ test('puts a verified release in place and leaves nothing else behind', async ()
   assert.equal(gh[0], 'gh')
   assert.equal(gh[gh.indexOf('--source-ref') + 1], 'refs/tags/v0.12.0')
   assert.match(gh[gh.indexOf('--cert-identity') + 1], /release-approval\.yml@refs\/tags\/v0\.12\.0$/)
+})
+
+test('starts the release only from where it is installed', async () => {
+  const done = await attempt({})
+  const started = done.calls.filter(([file]) => file !== 'gh')
+  assert.deepEqual(started, [[done.target, '--version']])
+})
+
+test('leaves nothing behind when a first install will not start', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'change-lens-test-'))
+  const target = join(folder, 'projections.exe')
+  const run: Run = async (file) => {
+    if (file === 'gh') return OURS
+    throw new Error('spawn EPERM')
+  }
+  try {
+    await assert.rejects(installCli({ target, asset: ASSET, run, get: github(), say: () => undefined }), /EPERM/)
+    assert.deepEqual(await readdir(folder), [])
+  } finally {
+    await rm(folder, { recursive: true, force: true })
+  }
 })
 
 test('installs into a folder that does not exist yet', async () => {
